@@ -1,0 +1,7 @@
+# Security and privacy
+
+Passwords are salted and hashed with Node.js scrypt. Session cookies hold random 256-bit bearer tokens. SQLite stores only their SHA-256 digests, with a two-week lifetime. Cookies are HttpOnly and SameSite=Lax. `SITE_URL` enables the Secure flag on HTTPS origins. Logout removes the active token, and password changes revoke all prior sessions. Account deletion requires the current password and explicit confirmation.
+
+Private reads filter on both the record identifier and current account. Mutations check the trip owner and verify every child record belongs to that trip. Prisma uses typed parameterized operations for runtime data. Zod validates incoming fields and upstream responses. React escapes text, Leaflet popups use text nodes, and JSON-LD embeds only curated data. Server Actions use Next.js’s origin and host validation for CSRF checks. All travel API routes are read-only.
+
+The local process limits authentication, account changes, trip mutations and provider requests. Reverse proxies should control forwarded headers. A public deployment should serve TLS and configure `SITE_URL` to match, protect backups and add shared edge rate limiting for multiple instances. Keep environment files, private databases and test artifacts out of version control.

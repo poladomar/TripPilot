@@ -1,0 +1,74 @@
+[
+  {
+    "id": "lisbon",
+    "name": "Lisbon",
+    "country": "Portugal",
+    "region": "Europe",
+    "latitude": 38.7223,
+    "longitude": -9.1393,
+    "description": "Hilltop viewpoints, tiled streets and a waterfront made for slow afternoons.",
+    "styles": "Budget,Cultural,Relaxation",
+    "image": "/photos/lisbon.jpg?v=alfama",
+    "photoSource": "https://unsplash.com/photos/a-view-of-a-city-with-many-buildings-g4EGFn02_VM"
+  },
+  {
+    "id": "kyoto",
+    "name": "Kyoto",
+    "country": "Japan",
+    "region": "Asia",
+    "latitude": 35.0116,
+    "longitude": 135.7681,
+    "description": "Temple gardens, traditional neighborhoods and forest trails at the edge of town.",
+    "styles": "Cultural,Romantic,Relaxation",
+    "image": "/photos/kyoto.jpg",
+    "photoSource": "https://images.unsplash.com/photo-1493976040374-85c8e12f0c0e?auto=format&fit=crop&w=1400&q=80"
+  },
+  {
+    "id": "rome",
+    "name": "Rome",
+    "country": "Italy",
+    "region": "Europe",
+    "latitude": 41.9028,
+    "longitude": 12.4964,
+    "description": "Ancient landmarks, neighborhood trattorias and lively public squares.",
+    "styles": "Cultural,Family,Romantic",
+    "image": "/photos/rome.jpg",
+    "photoSource": "https://images.unsplash.com/photo-1552832230-c0197dd311b5?auto=format&fit=crop&w=1400&q=80"
+  },
+  {
+    "id": "paris",
+    "name": "Paris",
+    "country": "France",
+    "region": "Europe",
+    "latitude": 48.8566,
+    "longitude": 2.3522,
+    "description": "Museums, market streets and long walks along the Seine.",
+    "styles": "Romantic,Cultural,Luxury",
+    "image": "/photos/paris.jpg",
+    "photoSource": "https://images.unsplash.com/photo-1502602898657-3e91760cbb34?auto=format&fit=crop&w=1400&q=80"
+  },
+  {
+    "id": "new-york",
+    "name": "New York",
+    "country": "United States",
+    "region": "North America",
+    "latitude": 40.7128,
+    "longitude": -74.006,
+    "description": "Explore distinct neighborhoods, galleries and the city's waterfront.",
+    "styles": "Business,Entertainment,Luxury",
+    "image": "/photos/new-york.jpg",
+    "photoSource": "https://images.unsplash.com/photo-1485871981521-5b1fd3805eee?auto=format&fit=crop&w=1400&q=80"
+  },
+  {
+    "id": "cape-town",
+    "name": "Cape Town",
+    "country": "South Africa",
+    "region": "Africa",
+    "latitude": -33.9249,
+    "longitude": 18.4241,
+    "description": "Mountain trails, beaches and coastal neighborhoods.",
+    "styles": "Adventure,Family,Relaxation",
+    "image": "/photos/cape-town.jpg",
+    "photoSource": "https://images.unsplash.com/photo-1580060839134-75a5edca2e99?auto=format&fit=crop&w=1400&q=80"
+  }
+]
