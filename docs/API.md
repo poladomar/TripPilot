@@ -13,15 +13,26 @@ City autocomplete starts with a bundled GeoNames index and requests live suggest
 
 The local index is adapted from the GeoNames `cities15000.zip` and `admin1CodesASCII.txt` exports retrieved on 7 December 2026. TripPilot retained the 500 largest entries, up to three large entries per country or territory, and capital entries after filtering to populated places. The 957 unique rows contain the GeoNames ID, city name, country code, coordinates, and first-level administrative area. [GeoNames downloads](https://download.geonames.org/export/dump/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
-Provider requests use fixed upstream hosts and time out after seven seconds, with a 12-second timeout per Overpass request. The process caps calls per provider and coalesces concurrent cache misses. TripPilot uses the VK Maps public Overpass instance first and retries once through Private.coffee on errors or invalid responses. Attraction requests send a destination coordinate to the provider. The Overpass query is bounded to 3.5 km, up to 30 named elements, and a five-second server-side query timeout. Weather uses the destination’s local date and displays only entries returned within the 16-day forecast window. Frankfurter returns a reference date for non-identity rates.
+Provider requests use fixed upstream hosts and time out after seven seconds, with a 12-second timeout per Overpass request. The process caps calls per provider, coalesces concurrent cache misses, limits JSON response size and clears expired entries periodically. TripPilot uses the VK Maps public Overpass instance first and retries once through Private.coffee on errors or invalid responses. Attraction requests send rounded destination coordinates. Queries look up up to 48 named objects within at most 3.5 km and use a five-second server-side query timeout. The planner uses an independent deadline so it can fall back while cache work completes. Weather uses the destination’s local date and displays only entries returned within the 16-day forecast window. Frankfurter returns a reference date for non-identity rates.
 
 Map tiles load directly in the browser so the browser can honor provider caching headers and supply a referrer. The map displays the required attribution and makes requests for visible tiles as users navigate. Attraction listings use OpenStreetMap labels. User-entered expenses and itinerary suggestions have separate labels in the UI.
+
+## Owner endpoints
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/trips/[id]/conversion` | Reference preview for confirmed changes to trip currency |
+| `GET /api/trips/[id]/route` | Geometry through an explicitly configured OSRM profile, with straight-line estimates in the map when it is unavailable |
+| `GET /trips/[id]/export?format=pdf&section=itinerary` | File download with owner checks and optional section selection |
+
+OSRM URLs are server-only. Configure separate instances for the walking, cycling or driving profiles you use. Public demonstration routing servers are outside the default setup. TripPilot shows direct distances and approximate time estimates when routing is unavailable. Tile usage, Open-Meteo’s free non-commercial terms and public Overpass limits should be reviewed again before commercial deployment.
 
 - [Open-Meteo forecast docs](https://open-meteo.com/en/docs) and [free service terms](https://open-meteo.com/en/terms)
 - [Open-Meteo geocoding docs](https://open-meteo.com/en/docs/geocoding-api)
 - [OpenStreetMap public Overpass instances](https://wiki.openstreetmap.org/wiki/Overpass_API#Public_Overpass_API_instances), [Private.coffee Overpass terms](https://overpass.private.coffee/) and [tile policy](https://operations.osmfoundation.org/policies/tiles/)
 - [Frankfurter v1 docs](https://frankfurter.dev/v1/)
-- [Unsplash license](https://unsplash.com/license) for the curated photographs.
+- [OSRM HTTP API](https://project-osrm.org/docs/v5.24.0/api/)
+- [Unsplash license](https://unsplash.com/license) and [destination photo credits](../lib/destination-credits.json)
 
 ## Activity photography
 
