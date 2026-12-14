@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { allow } from "@/lib/auth";
+import { currentUser } from "@/lib/auth";
+import { clientKey, rateLimit } from "@/lib/limits";
 import {
   attractions,
   coordinates,
@@ -28,10 +29,17 @@ export async function GET(request: NextRequest) {
       { error: "Check the request parameters." },
       { status: 400 },
     );
-  if (!allow("travel:all", 120))
+  const user = await currentUser();
+  const limit = rateLimit(
+    user
+      ? "travel:user:" + user.id
+      : "travel:guest:" + clientKey(request.headers),
+    user ? 90 : 50,
+  );
+  if (!limit.allowed)
     return NextResponse.json(
       { error: "Too many requests. Try again shortly." },
-      { status: 429 },
+      { status: 429, headers: { "Retry-After": String(limit.retryAfter) } },
     );
   try {
     const data = query.data;

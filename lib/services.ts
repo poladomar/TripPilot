@@ -1,21 +1,24 @@
 import { z } from "zod";
 import { db } from "./db";
 import { currencies, type Place } from "./planning";
-import { allow } from "./auth";
+import { allow } from "./limits";
 import { cityQuery, matchCities } from "./city-search";
 const pending = new Map<string, Promise<unknown>>();
+let lastPrune = 0;
 async function fetchValidated<T>(url: URL, schema: z.ZodType<T>) {
+  if (process.env.TRIPPILOT_DISABLE_UPSTREAM === "1")
+    throw new Error("Provider unavailable");
   const overpass =
     url.hostname.startsWith("overpass.") || url.hostname === "maps.vk.com";
+  const provider = overpass ? "overpass" : url.hostname;
   if (
-    !allow(
-      "provider:" + (overpass ? "overpass" : url.hostname),
-      overpass ? 12 : 120,
-    )
+    !allow("provider:minute:" + provider, overpass ? 10 : 120) ||
+    !allow("provider:day:" + provider, overpass ? 1500 : 6500, 86_400_000)
   )
     throw new Error("Provider request limit reached");
   const response = await fetch(url, {
     signal: AbortSignal.timeout(overpass ? 12000 : 7000),
+    redirect: "error",
     cache: "no-store",
     headers: {
       Accept: "application/json",
@@ -23,7 +26,25 @@ async function fetchValidated<T>(url: URL, schema: z.ZodType<T>) {
     },
   });
   if (!response.ok) throw new Error("Provider unavailable");
-  return schema.parse(await response.json());
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error("Provider returned no data");
+  const decoder = new TextDecoder();
+  let body = "",
+    bytes = 0;
+  try {
+    for (
+      let chunk = await reader.read();
+      !chunk.done;
+      chunk = await reader.read()
+    ) {
+      bytes += chunk.value.byteLength;
+      if (bytes > 1_000_000) throw new Error("Provider response was too large");
+      body += decoder.decode(chunk.value, { stream: true });
+    }
+    return schema.parse(JSON.parse(body + decoder.decode()));
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
 }
 export async function cached<T>(
   key: string,
@@ -33,15 +54,27 @@ export async function cached<T>(
   fallback?: URL,
 ) {
   const item = await db.apiCache.findUnique({ where: { key } });
-  if (item && item.expiresAt.getTime() > Date.now())
-    return schema.parse(JSON.parse(item.value));
+  if (item && item.expiresAt.getTime() > Date.now()) {
+    try {
+      return schema.parse(JSON.parse(item.value));
+    } catch {
+      /* Refresh an incompatible cache entry. */
+    }
+  }
   const previous = pending.get(key);
   if (previous) return previous as Promise<T>;
+  if (pending.size >= 100) throw new Error("Travel data is busy");
   const request = (async () => {
     const value = await fetchValidated(url, schema).catch((error: unknown) => {
       if (fallback) return fetchValidated(fallback, schema);
       throw error;
     });
+    if (Date.now() - lastPrune > 60 * 60 * 1000) {
+      lastPrune = Date.now();
+      await db.apiCache
+        .deleteMany({ where: { expiresAt: { lt: new Date() } } })
+        .catch(() => undefined);
+    }
     await db.apiCache.upsert({
       where: { key },
       create: {
@@ -92,13 +125,14 @@ export async function searchPlaces(query: string) {
       results: z
         .array(
           coordinates.extend({
-            id: z.number(),
-            name: z.string(),
-            country: z.string().optional(),
-            admin1: z.string().optional(),
+            id: z.number().int().positive(),
+            name: z.string().max(120),
+            country: z.string().max(100).optional(),
+            admin1: z.string().max(120).optional(),
             feature_code: z.string(),
           }),
         )
+        .max(100)
         .optional(),
     }),
     86400000,
@@ -111,6 +145,31 @@ export async function searchPlaces(query: string) {
   );
 }
 const numberOrNull = z.number().nullable();
+const dailyWeather = z
+  .object({
+    time: z.array(z.iso.date()).max(16),
+    temperature_2m_max: z.array(numberOrNull),
+    temperature_2m_min: z.array(numberOrNull),
+    precipitation_probability_max: z.array(numberOrNull),
+    wind_speed_10m_max: z.array(numberOrNull),
+    weather_code: z.array(numberOrNull),
+    sunrise: z.array(z.string().max(24).nullable()),
+    sunset: z.array(z.string().max(24).nullable()),
+  })
+  .refine((data) =>
+    Object.values(data).every((values) => values.length === data.time.length),
+  );
+const weatherSchema = z.object({
+  timezone: z.string().max(80),
+  current: z.object({
+    time: z.string().max(24),
+    temperature_2m: numberOrNull,
+    weather_code: numberOrNull,
+    wind_speed_10m: numberOrNull,
+  }),
+  daily: dailyWeather,
+});
+export type Weather = z.infer<typeof weatherSchema>;
 export async function weather(lat: number, lon: number) {
   const url = new URL("https://api.open-meteo.com/v1/forecast");
   url.search = new URLSearchParams({
@@ -118,36 +177,26 @@ export async function weather(lat: number, lon: number) {
     longitude: lon.toFixed(3),
     current: "temperature_2m,weather_code,wind_speed_10m",
     daily:
-      "temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code",
+      "temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code,wind_speed_10m_max,sunrise,sunset",
     timezone: "auto",
     forecast_days: "16",
   }).toString();
   return cached(
-    "weather:" + locationKey(lat, lon),
+    "weather:v2:" + locationKey(lat, lon),
     url,
-    z.object({
-      current: z.object({
-        time: z.string(),
-        temperature_2m: numberOrNull,
-        weather_code: numberOrNull,
-        wind_speed_10m: numberOrNull,
-      }),
-      daily: z.object({
-        time: z.array(z.string()),
-        temperature_2m_max: z.array(numberOrNull),
-        temperature_2m_min: z.array(numberOrNull),
-        precipitation_probability_max: z.array(numberOrNull),
-        weather_code: z.array(numberOrNull),
-      }),
-    }),
+    weatherSchema,
     1800000,
   );
 }
 export async function attractions(lat: number, lon: number): Promise<Place[]> {
   const query = encodeURIComponent(
-    '[out:json][timeout:5];nwr["tourism"~"^(museum|attraction|viewpoint|gallery|zoo)$"]["name"](around:3500,' +
+    '[out:json][timeout:5];(nwr["tourism"~"^(museum|attraction|viewpoint|gallery|zoo|aquarium)$"]["name"](around:3500,' +
       locationKey(lat, lon) +
-      ");out center 30;",
+      ');nwr["leisure"~"^(park|garden)$"]["name"](around:2600,' +
+      locationKey(lat, lon) +
+      ');nwr["historic"~"^(castle|monument|archaeological_site)$"]["name"](around:2600,' +
+      locationKey(lat, lon) +
+      "););out center 48;",
   );
   const url = new URL(
     "https://maps.vk.com/osm/tools/overpass/api/interpreter?data=" + query,
@@ -157,20 +206,33 @@ export async function attractions(lat: number, lon: number): Promise<Place[]> {
   );
   const shape = coordinates;
   const element = z.object({
+    type: z.enum(["node", "way", "relation"]).optional(),
+    id: z.number().int().positive().optional(),
     lat: z.number().optional(),
     lon: z.number().optional(),
     center: z.object({ lat: z.number(), lon: z.number() }).optional(),
-    tags: z.object({ name: z.string(), tourism: z.string() }),
+    tags: z.object({
+      name: z.string().trim().min(1).max(200),
+      tourism: z.string().optional(),
+      leisure: z.string().optional(),
+      historic: z.string().optional(),
+    }),
   });
   const data = await cached(
-    "attractions:" + locationKey(lat, lon),
+    "attractions:v2:" + locationKey(lat, lon),
     url,
-    z.object({ elements: z.array(element), remark: z.never().optional() }),
+    z.object({
+      elements: z.array(z.unknown()).max(100),
+      remark: z.never().optional(),
+    }),
     86400000,
     fallback,
   );
   return data.elements
-    .flatMap((item) => {
+    .flatMap((entry) => {
+      const parsed = element.safeParse(entry);
+      if (!parsed.success) return [];
+      const item = parsed.data;
       const result = shape.safeParse({
         latitude: item.lat ?? item.center?.lat,
         longitude: item.lon ?? item.center?.lon,
@@ -178,8 +240,17 @@ export async function attractions(lat: number, lon: number): Promise<Place[]> {
       return result.success
         ? [
             {
-              title: item.tags.name,
-              category: item.tags.tourism,
+              title: item.tags.name.slice(0, 120),
+              category:
+                item.tags.tourism ??
+                item.tags.leisure ??
+                item.tags.historic ??
+                "attraction",
+              ...(item.id && item.type
+                ? {
+                    sourceUrl: `https://www.openstreetmap.org/${item.type}/${item.id}`,
+                  }
+                : {}),
               ...result.data,
             },
           ]

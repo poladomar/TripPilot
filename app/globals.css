@@ -1,4 +1,222 @@
 @import "tailwindcss";
+.account-menu {
+  position: relative;
+  border: 0;
+  padding: 0;
+}
+.map-number-pin span {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border: 2px solid white;
+  color: white;
+  font-weight: 750;
+  border-radius: 50%;
+}
+.map-pin-selected {
+  outline: 3px solid #d7832e;
+  border-radius: 50%;
+}
+.map-full {
+  position: fixed;
+  inset: 0.5rem;
+  z-index: 999;
+  padding: 0.8rem;
+  background: var(--surface);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+}
+.map-full .map {
+  height: 100%;
+}
+.route-order {
+  list-style: decimal;
+  padding-inline-start: 1.5rem;
+}
+.print-toolbar {
+  padding-top: 20px;
+}
+.document-day {
+  border-top: 1px solid var(--line);
+  padding-block: 12px;
+}
+.inline-weather-icon {
+  display: inline-block;
+  vertical-align: middle;
+  color: var(--accent);
+}
+.destination-placeholder {
+  width: 100%;
+  height: 100%;
+}
+.photo-credit {
+  font-size: 0.83rem;
+}
+.dashboard-intro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 16px;
+}
+.dashboard-intro p {
+  margin-top: 6px;
+}
+.dashboard-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.dashboard-stats dt {
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+.dashboard-stats dd {
+  font-size: clamp(1.05rem, 3vw, 1.65rem);
+  font-weight: 750;
+}
+.dashboard-next {
+  background: var(--soft);
+  margin: 0;
+}
+.dashboard-filters {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr auto;
+  gap: 10px;
+  align-items: end;
+}
+.panel.trip-tile {
+  padding: 0;
+  overflow: hidden;
+}
+.trip-tile-cover {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 2.15;
+  background-color: #235545;
+}
+.trip-tile-cover img {
+  object-fit: cover;
+}
+.trip-tile-body {
+  padding: 14px;
+}
+.trip-tile-body .row {
+  gap: 7px;
+}
+@media (max-width: 680px) {
+  .dashboard-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dashboard-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media print {
+  .site-header,
+  .site-footer,
+  .skip,
+  .print-toolbar {
+    display: none !important;
+  }
+  body {
+    background: white !important;
+    color: #172620 !important;
+  }
+  .trip-document {
+    width: 100%;
+    padding: 0;
+  }
+  .trip-document .panel {
+    border: 0;
+    padding: 0;
+    background: transparent;
+  }
+  .trip-document :is(p, a, .text-link) {
+    color: #283d34;
+  }
+  .trip-document :is(h2, h3) {
+    break-after: avoid;
+  }
+  .trip-document .list-row {
+    break-inside: avoid;
+  }
+}
+.account-trigger {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 44px;
+  list-style: none;
+}
+.avatar {
+  display: grid;
+  place-items: center;
+  inline-size: 40px;
+  block-size: 40px;
+  border-radius: 50%;
+  background: var(--soft);
+  color: var(--accent);
+  font-weight: 750;
+}
+.account-options {
+  position: absolute;
+  z-index: 20;
+  inset-inline-end: 0;
+  inset-block-start: calc(100% + 0.4rem);
+  width: min(230px, calc(100vw - 32px));
+  padding: 0.55rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+}
+.account-options strong {
+  display: block;
+  padding: 0.45rem 0.6rem;
+  overflow-wrap: anywhere;
+}
+.account-options a,
+.account-options button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 44px;
+  text-align: left;
+  padding: 0.45rem 0.6rem;
+  border-radius: 7px;
+}
+.account-options a:hover,
+.account-options button:hover {
+  background: var(--soft);
+}
+@media (max-width: 760px) {
+  .nav-links {
+    order: 4;
+    width: 100%;
+    justify-content: center;
+    font-size: 0.9rem;
+    gap: 0.75rem;
+  }
+  .nav-create {
+    font-size: 0.8rem;
+  }
+}
+@media (max-width: 370px) {
+  .nav-create svg {
+    display: none;
+  }
+  .nav .nav-actions {
+    gap: 0.35rem;
+  }
+}
 :root {
   color-scheme: light;
   --bg: #faf9f6;
@@ -560,7 +778,16 @@ summary {
 progress {
   width: 100%;
   accent-color: var(--accent);
+  appearance: none;
+  height: 0.6rem;
+  border: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--line);
 }
+progress::-webkit-progress-bar { background: var(--line); }
+progress::-webkit-progress-value { background: var(--accent); border-radius: 999px; }
+progress::-moz-progress-bar { background: var(--accent); border-radius: 999px; }
 .forecast {
   display: flex;
   gap: 8px;

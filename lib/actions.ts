@@ -4,22 +4,30 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db } from "./db";
+import catalog from "./catalog.json";
 import {
-  allow,
+  currentSession,
   endSession,
   hashPassword,
   requireUser,
   startSession,
   verifyPassword,
 } from "./auth";
-import { attractions, coordinates } from "./services";
+import { allow, clientKey } from "./limits";
+import { coordinates, exchange } from "./services";
+import { changedDestination } from "./city-search";
+import { allocationCategories, convertMinor, toMinor } from "./money";
+import { paces, parseMinute, retime, scheduledStart } from "./schedule";
+import { createDays, planTrip } from "./trip-plan";
+import { conversionQuote } from "./trip-edit";
+import { optimizeStops, routeModes } from "./routing";
+import { changeRevision, recordUndo, undoItinerary } from "./trip-undo";
 import {
   checklistCategories,
   currencies,
   expenseCategories,
   interests,
-  itinerary,
-  minor,
+  dates,
   periods,
   styles,
   suggestions,
@@ -38,10 +46,9 @@ const email = z
   .max(254)
   .transform((v) => v.toLowerCase());
 async function authLimit() {
-  const proxy = await headers();
   return (
-    allow("auth:all", 40, 60000) &&
-    allow("auth:" + (proxy.get("x-real-ip") ?? "local"), 15, 60000)
+    allow("auth:client:" + clientKey(await headers()), 30) &&
+    allow("auth:all", 120)
   );
 }
 export async function register(_: Result, form: FormData): Promise<Result> {
@@ -89,10 +96,49 @@ export async function logout() {
   await endSession();
   redirect("/");
 }
+export async function revokeSession(
+  _: Result,
+  form: FormData,
+): Promise<Result> {
+  const session = await currentSession();
+  if (!session) return failure("Your session has expired. Log in again.");
+  const id = z.string().min(1).max(80).safeParse(form.get("sessionId"));
+  if (!id.success) return failure("Choose a session to revoke.");
+  if (id.data === "all") {
+    await db.session.deleteMany({ where: { userId: session.userId } });
+    await endSession();
+    redirect("/login");
+  }
+  const removed = await db.session.deleteMany({
+    where: { id: id.data, userId: session.userId },
+  });
+  if (id.data === session.id && removed.count) {
+    await endSession();
+    redirect("/login");
+  }
+  revalidatePath("/dashboard/profile");
+  return removed.count
+    ? success("Session revoked.")
+    : failure("Session unavailable.");
+}
 export async function profile(_: Result, form: FormData): Promise<Result> {
   const user = await requireUser();
   const input = z
-    .object({ name: text(80), currency: z.enum(currencies) })
+    .object({
+      name: text(80),
+      currency: z.enum(currencies),
+      timeZone: z
+        .string()
+        .max(80)
+        .refine((value) => {
+          try {
+            return Boolean(new Intl.DateTimeFormat("en", { timeZone: value }));
+          } catch {
+            return false;
+          }
+        })
+        .default("Europe/Riga"),
+    })
     .safeParse(values(form));
   if (!input.success) return failure("Check your name and preferred currency.");
   await db.user.update({
@@ -101,8 +147,14 @@ export async function profile(_: Result, form: FormData): Promise<Result> {
       name: input.data.name,
       preferences: {
         upsert: {
-          create: { currency: input.data.currency },
-          update: { currency: input.data.currency },
+          create: {
+            currency: input.data.currency,
+            timeZone: input.data.timeZone,
+          },
+          update: {
+            currency: input.data.currency,
+            timeZone: input.data.timeZone,
+          },
         },
       },
     },
@@ -154,6 +206,7 @@ const tripInput = coordinates.extend({
   style: z.enum(styles),
   accommodation: text(80),
   transportation: text(80),
+  pace: z.enum(paces).default("Balanced"),
 });
 export async function saveTrip(
   id: string | null,
@@ -161,8 +214,20 @@ export async function saveTrip(
   form: FormData,
 ): Promise<Result> {
   const user = await requireUser();
+  if (!allow("trip-planning:" + user.id, 12))
+    return failure("Too many trip saves. Try again shortly.");
   const existing = id
-    ? await db.trip.findFirst({ where: { id, userId: user.id } })
+    ? await db.trip.findFirst({
+        where: { id, userId: user.id },
+        include: {
+          days: {
+            include: { activities: { orderBy: { position: "asc" } } },
+            orderBy: { date: "asc" },
+          },
+          expenses: true,
+          places: true,
+        },
+      })
     : null;
   if (id && !existing) return failure("Trip unavailable.");
   const input = tripInput.safeParse(values(form));
@@ -174,62 +239,223 @@ export async function saveTrip(
     return failure("Check the destination, dates, preferences and budget.");
   const dateIssue = tripDateIssue(input.data.startDate, input.data.endDate);
   if (dateIssue) return failure(dateIssue);
-  if (
-    existing &&
-    input.data.currency !== existing.currency &&
-    (await db.trip.count({
-      where: {
-        id: existing.id,
-        OR: [
-          { expenses: { some: {} } },
-          {
-            days: {
-              some: { activities: { some: { estimate: { not: null } } } },
-            },
-          },
-        ],
-      },
-    }))
-  )
-    return failure(
-      "Remove recorded expenses and activity estimates before changing the currency.",
-    );
   const data = {
     ...input.data,
-    budget: minor(input.data.budget, input.data.currency),
+    budget: toMinor(
+      input.data.budget,
+      existing?.currency ?? input.data.currency,
+    ),
     interests: [...new Set(selected.data)].join(","),
   };
-  const days = itinerary(data).map((day) => ({
-    date: day.date,
-    activities: { create: day.activities },
-  }));
+  const calendar = dates(data.startDate, data.endDate);
+  const destinationChanged = existing
+    ? changedDestination(existing, data)
+    : false;
+  const destinationChoice = form.get("destinationChoice");
+  if (
+    destinationChanged &&
+    !["regenerate", "keep"].includes(String(destinationChoice))
+  ) {
+    return failure(
+      "Choose how to handle the itinerary for your new destination.",
+    );
+  }
+  const regenerate = destinationChanged && destinationChoice === "regenerate";
+  const removed =
+    existing?.days.filter((day) => !calendar.includes(day.date)) ?? [];
+  const removedContent = removed.some(
+    (day) => day.notes || day.activities.length,
+  );
+  const removal = form.get("removeDates");
+  const moveTo = String(form.get("moveTo") ?? "");
+  if (removedContent && !["discard", "move"].includes(String(removal)))
+    return failure(
+      "Review the removed days and choose what to do with their activities.",
+    );
+  if (removal === "move" && !calendar.includes(moveTo))
+    return failure("Choose a trip date to receive the moved activities.");
+  const currencyChanged = existing && data.currency !== existing.currency;
+  let quote: Awaited<ReturnType<typeof conversionQuote>> | undefined;
+  if (currencyChanged) {
+    if (form.get("confirmConversion") !== "on")
+      return failure("Confirm the currency conversion preview.");
+    try {
+      quote = await conversionQuote(
+        existing.currency,
+        data.currency,
+        existing.expenses,
+      );
+      if (quote.stamp !== form.get("conversionStamp"))
+        return failure(
+          "The reference rate changed. Refresh the conversion preview before saving.",
+        );
+      data.budget = convertMinor(
+        data.budget,
+        existing.currency,
+        data.currency,
+        quote.rate,
+      );
+    } catch {
+      return failure(
+        "Currency conversion is unavailable. The trip and all amounts were kept.",
+      );
+    }
+  }
+  if (existing && String(existing.revision) !== form.get("editRevision"))
+    return failure(
+      "The trip changed in another window. Reload the edit page before saving.",
+    );
+  const retained = new Set(existing?.days.map((day) => day.date));
+  const createsDays = calendar.some((day) => !retained.has(day));
+  const plan =
+    !existing || createsDays || regenerate
+      ? await planTrip(
+          data,
+          destinationChanged
+            ? undefined
+            : existing?.places.find(
+                (place) => place.category === "Accommodation",
+              ),
+          !regenerate
+            ? existing?.days
+                .filter((day) => calendar.includes(day.date))
+                .flatMap((day) =>
+                  day.activities
+                    .filter((item) => item.sourceName)
+                    .map((item) => item.title),
+                )
+            : undefined,
+        )
+      : null;
   if (existing) {
-    await db.$transaction(async (tx) => {
-      const retained = await tx.itineraryDay.findMany({
-        where: { tripId: existing.id },
-        select: { date: true },
-      });
-      const existingDates = new Set(retained.map((day) => day.date));
-      await tx.trip.update({
-        where: { id: existing.id },
-        data: {
-          ...data,
-          days: {
-            deleteMany: { date: { notIn: days.map((day) => day.date) } },
-            create: days.filter((day) => !existingDates.has(day.date)),
-          },
+    try {
+      const saved = await db.$transaction(
+        async (tx) => {
+          const claimed = await tx.trip.updateMany({
+            where: {
+              id: existing.id,
+              userId: user.id,
+              revision: existing.revision,
+            },
+            data: {
+              ...data,
+              revision: { increment: 1 },
+              timeZone:
+                plan?.timeZone ??
+                (destinationChanged ? null : existing.timeZone),
+            },
+          });
+          if (!claimed.count) return false;
+          if (quote) {
+            for (const { id, title, before, ...converted } of quote.expenses) {
+              void title;
+              void before;
+              await tx.expense.update({ where: { id }, data: converted });
+            }
+            for (const activity of existing.days.flatMap(
+              (day) => day.activities,
+            ))
+              if (activity.estimate !== null) {
+                await tx.activity.update({
+                  where: { id: activity.id },
+                  data: {
+                    estimate: convertMinor(
+                      activity.estimate,
+                      existing.currency,
+                      data.currency,
+                      quote.rate,
+                    ),
+                  },
+                });
+              }
+          }
+          for (const day of plan?.days ?? []) {
+            if (!retained.has(day.date)) {
+              await tx.itineraryDay.create({
+                data: { tripId: existing.id, ...createDays([day])[0] },
+              });
+            } else if (regenerate) {
+              const target = existing.days.find(
+                (record) => record.date === day.date,
+              )!;
+              await tx.activity.deleteMany({ where: { dayId: target.id } });
+              await tx.activity.createMany({
+                data: day.activities.map((item) => ({
+                  ...item,
+                  dayId: target.id,
+                })),
+              });
+            }
+          }
+          if (destinationChanged && !regenerate)
+            await tx.activity.updateMany({
+              where: {
+                day: {
+                  tripId: existing.id,
+                  date: { in: existing.days.map((day) => day.date) },
+                },
+                plannedFor: null,
+              },
+              data: { plannedFor: existing.destination },
+            });
+          if (removal === "move" && removed.length) {
+            const target = await tx.itineraryDay.findUniqueOrThrow({
+              where: { tripId_date: { tripId: existing.id, date: moveTo } },
+            });
+            const cursor = await tx.activity.aggregate({
+              where: { dayId: target.id },
+              _max: { position: true },
+            });
+            let position = (cursor._max.position ?? -1) + 1;
+            for (const activity of removed.flatMap((day) => day.activities))
+              await tx.activity.update({
+                where: { id: activity.id },
+                data: {
+                  dayId: target.id,
+                  position: position++,
+                  ...(destinationChanged
+                    ? {
+                        plannedFor: activity.plannedFor ?? existing.destination,
+                      }
+                    : {}),
+                },
+              });
+          }
+          await tx.itineraryDay.deleteMany({
+            where: { tripId: existing.id, date: { notIn: calendar } },
+          });
+          return true;
         },
-      });
-    });
+        { timeout: 10000 },
+      );
+      if (!saved)
+        return failure(
+          "The trip changed in another window. Reload the edit page before saving.",
+        );
+    } catch {
+      return failure(
+        "The trip could not be saved. Your previous plan was kept.",
+      );
+    }
     revalidatePath("/dashboard");
     redirect("/trips/" + existing.id);
   }
+  if (!plan) return failure("The itinerary could not be prepared.");
   const trip = await db.trip.create({
     data: {
       ...data,
       userId: user.id,
-      checklist: { create: suggestions(days.length, data.style) },
-      days: { create: days },
+      timeZone: plan.timeZone,
+      checklist: {
+        create: [
+          ...suggestions(calendar.length, data.style),
+          ...plan.packing.map((title) => ({
+            title,
+            category: "Travel essentials",
+          })),
+        ],
+      },
+      days: { create: createDays(plan.days) },
     },
   });
   revalidatePath("/dashboard");
@@ -237,12 +463,17 @@ export async function saveTrip(
 }
 export async function favorite(destinationId: string) {
   const user = await requireUser();
-  const destination = await db.destination.findUnique({
-    where: { id: destinationId },
-  });
-  if (!destination) return;
+  const city = catalog.find((entry) => entry.id === destinationId);
+  if (!city || !allow("favorite:" + user.id, 30)) return;
+  const { photoSource, ...destination } = city;
+  void photoSource;
   const key = { userId: user.id, destinationId };
   await db.$transaction(async (tx) => {
+    await tx.destination.upsert({
+      where: { id: destinationId },
+      create: destination,
+      update: {},
+    });
     if (
       await tx.favoriteDestination.findUnique({
         where: { userId_destinationId: key },
@@ -262,6 +493,9 @@ const expense = z.object({
   category: z.enum(expenseCategories),
   amount: amount.gt(0),
   kind: z.enum(["Planned", "Actual"]),
+  spentOn: z.union([z.literal(""), date]).optional(),
+  notes: notes.default(""),
+  originalCurrency: z.enum(currencies).optional(),
 });
 const item = z.object({
   title: text(120),
@@ -283,6 +517,14 @@ const activity = z.object({
   ]),
   estimate: z.union([z.literal("").transform(() => null), amount]),
   dayId: idField,
+  startTime: z
+    .union([
+      z.literal(""),
+      z.string().refine((value) => parseMinute(value) !== null),
+    ])
+    .optional(),
+  category: z.string().trim().max(80).optional(),
+  fixedTime: z.literal("on").optional(),
 });
 const place = coordinates.extend({ title: text(120), category: text(50) });
 const mutation = z.discriminatedUnion("operation", [
@@ -299,12 +541,41 @@ const mutation = z.discriminatedUnion("operation", [
       "toggleActivity",
       "moveUp",
       "moveDown",
+      "toggleLock",
+      "duplicateActivity",
       "deletePlace",
     ]),
     id: idField,
   }),
   z.object({ operation: z.literal("dayNotes"), id: idField, notes }),
-  z.object({ operation: z.enum(["regenerate", "deleteTrip"]) }),
+  z.object({
+    operation: z.literal("regenerate"),
+    id: idField.optional(),
+    replaceManual: z.literal("on").optional(),
+  }),
+  z.object({
+    operation: z.literal("reorderActivity"),
+    id: idField,
+    dayId: idField,
+    before: idField.optional(),
+    revision: z.coerce.number().int().min(0),
+  }),
+  z.object({
+    operation: z.literal("optimizeRoute"),
+    id: idField,
+    mode: z.enum(routeModes),
+    revision: z.coerce.number().int().min(0),
+  }),
+  z.object({ operation: z.literal("setBudget"), budget: amount }),
+  z.object({ operation: z.literal("allocation") }),
+  z.object({
+    operation: z.enum([
+      "undoItinerary",
+      "archiveTrip",
+      "restoreTrip",
+      "deleteTrip",
+    ]),
+  }),
 ]);
 export async function mutateTrip(
   tripId: string,
@@ -321,177 +592,465 @@ export async function mutateTrip(
   const input = mutation.safeParse(values(form));
   if (!input.success) return failure("Check the fields and try again.");
   const data = input.data;
+  const allocation =
+    data.operation === "allocation"
+      ? z
+          .array(z.coerce.number().int().min(0).max(100))
+          .safeParse(
+            allocationCategories.map(
+              (_, index) => form.get("allocation-" + index) ?? "invalid",
+            ),
+          )
+      : undefined;
+  if (
+    allocation &&
+    (!allocation.success ||
+      allocation.data.reduce((sum, percent) => sum + percent, 0) !== 100)
+  )
+    return failure(
+      "Allocation percentages must be whole numbers that add up to 100.",
+    );
   if (data.operation === "deleteTrip") {
     await db.trip.delete({ where: { id: trip.id } });
     revalidatePath("/dashboard");
     redirect("/dashboard");
   }
-  const nearby =
+  const regeneration =
     data.operation === "regenerate"
-      ? await attractions(trip.latitude, trip.longitude).catch(() => [])
-      : [];
+      ? await db.itineraryDay.findMany({
+          where: { tripId, ...(data.id ? { id: data.id } : {}) },
+          include: { activities: true },
+          orderBy: { date: "asc" },
+        })
+      : null;
+  if (regeneration && !regeneration.length)
+    return failure("Itinerary day unavailable.");
+  const newPlan =
+    regeneration && data.operation === "regenerate"
+      ? await planTrip(
+          {
+            ...trip,
+            startDate: regeneration[0].date,
+            endDate: regeneration.at(-1)!.date,
+          },
+          (await db.savedPlace.findFirst({
+            where: { tripId, category: "Accommodation" },
+          })) ?? undefined,
+          (
+            await db.activity.findMany({
+              where: {
+                day: { tripId },
+                OR: [
+                  { dayId: { notIn: regeneration.map((day) => day.id) } },
+                  { locked: true },
+                  ...(!data.replaceManual
+                    ? [{ origin: { not: "generated" } }]
+                    : []),
+                ],
+              },
+              select: { title: true },
+            })
+          ).map((entry) => entry.title),
+        )
+      : null;
+  let expenseConversion:
+    | {
+        amount: number;
+        originalAmount: number;
+        originalCurrency: string;
+        exchangeRate: string | null;
+        exchangeDate: string | null;
+      }
+    | undefined;
+  if (data.operation === "expense") {
+    try {
+      const originalCurrency = data.originalCurrency ?? trip.currency;
+      const originalAmount = toMinor(data.amount, originalCurrency);
+      const previous = data.id
+        ? await db.expense.findFirst({ where: { id: data.id, tripId } })
+        : null;
+      if (
+        previous &&
+        originalAmount === previous.originalAmount &&
+        originalCurrency === previous.originalCurrency
+      ) {
+        expenseConversion = {
+          amount: previous.amount,
+          originalAmount,
+          originalCurrency,
+          exchangeRate: previous.exchangeRate,
+          exchangeDate: previous.exchangeDate,
+        };
+      } else {
+        const quote =
+          originalCurrency === trip.currency
+            ? null
+            : await exchange(originalCurrency, trip.currency);
+        expenseConversion = {
+          amount: quote
+            ? convertMinor(
+                originalAmount,
+                originalCurrency,
+                trip.currency,
+                quote.rate,
+              )
+            : originalAmount,
+          originalAmount,
+          originalCurrency,
+          exchangeRate: quote ? String(quote.rate) : null,
+          exchangeDate: quote?.date ?? null,
+        };
+      }
+    } catch {
+      return failure(
+        "The amount or exchange rate is unavailable. The expense was kept.",
+      );
+    }
+  }
   try {
-    const changed = await db.$transaction(async (tx) => {
-      if (data.operation === "regenerate") {
-        const days = itinerary(trip, nearby);
-        for (const day of days) {
-          const record = await tx.itineraryDay.upsert({
-            where: { tripId_date: { tripId, date: day.date } },
-            create: { tripId, date: day.date },
-            update: {},
+    const changed = await db.$transaction(
+      async (tx) => {
+        if (data.operation === "setBudget") {
+          await changeRevision(tx, trip);
+          await tx.trip.update({
+            where: { id: tripId },
+            data: { budget: toMinor(data.budget, trip.currency) },
           });
-          await tx.activity.deleteMany({ where: { dayId: record.id } });
-          await tx.activity.createMany({
-            data: day.activities.map((activity) => ({
-              ...activity,
-              dayId: record.id,
+          return true;
+        }
+        if (allocation?.success) {
+          await tx.budgetAllocation.deleteMany({ where: { tripId } });
+          await tx.budgetAllocation.createMany({
+            data: allocationCategories.map((category, index) => ({
+              tripId,
+              category,
+              percent: allocation.data[index],
             })),
           });
+          return true;
         }
-        return true;
-      }
-      if (data.operation === "expense") {
-        const fields = {
-          title: data.title,
-          category: data.category,
-          amount: minor(data.amount, trip.currency),
-          actual: data.kind === "Actual",
-        };
-        if (!fields.amount) return false;
-        return data.id
-          ? (
-              await tx.expense.updateMany({
-                where: { id: data.id, tripId },
+        if (data.operation === "undoItinerary") return undoItinerary(tx, trip);
+        if (
+          data.operation === "archiveTrip" ||
+          data.operation === "restoreTrip"
+        ) {
+          await tx.trip.update({
+            where: { id: tripId },
+            data: {
+              archivedAt: data.operation === "archiveTrip" ? new Date() : null,
+            },
+          });
+          return true;
+        }
+        if (data.operation === "regenerate" && regeneration && newPlan) {
+          await recordUndo(
+            tx,
+            trip,
+            regeneration.map((day) => day.id),
+          );
+          for (const day of regeneration) {
+            const protectedItems = day.activities.filter(
+              (item) =>
+                item.locked ||
+                (!data.replaceManual && item.origin !== "generated"),
+            );
+            const protectedIds = protectedItems.map((item) => item.id);
+            await tx.activity.deleteMany({
+              where: { dayId: day.id, id: { notIn: protectedIds } },
+            });
+            const generated = (
+              newPlan.days.find((item) => item.date === day.date)?.activities ??
+              []
+            ).filter(
+              (item) =>
+                !protectedItems.some((saved) => {
+                  const start = scheduledStart(saved);
+                  return (
+                    item.title.toLowerCase() === saved.title.toLowerCase() ||
+                    (item.startMinute < start + saved.duration &&
+                      start < item.startMinute + item.duration)
+                  );
+                }),
+            );
+            const ordered = [
+              ...protectedItems.map((item) => ({
+                start: scheduledStart(item),
+                existing: item.id,
+              })),
+              ...generated.map((item) => ({ start: item.startMinute, item })),
+            ].sort((a, b) => a.start - b.start);
+            for (const [position, row] of ordered.entries()) {
+              if ("existing" in row)
+                await tx.activity.update({
+                  where: { id: row.existing },
+                  data: { position },
+                });
+              else
+                await tx.activity.create({
+                  data: { ...row.item, position, dayId: day.id },
+                });
+            }
+          }
+          return true;
+        }
+        if (data.operation === "expense" && expenseConversion) {
+          if (!expenseConversion.amount) return false;
+          await changeRevision(tx, trip);
+          const fields = {
+            title: data.title,
+            category: data.category,
+            ...expenseConversion,
+            spentOn: data.spentOn || null,
+            notes: data.notes,
+            actual: data.kind === "Actual",
+          };
+          return data.id
+            ? (
+                await tx.expense.updateMany({
+                  where: { id: data.id, tripId },
+                  data: fields,
+                })
+              ).count > 0
+            : !!(await tx.expense.create({ data: { ...fields, tripId } }));
+        }
+        if (data.operation === "item") {
+          const fields = { title: data.title, category: data.category };
+          return data.id
+            ? (
+                await tx.checklistItem.updateMany({
+                  where: { id: data.id, tripId },
+                  data: fields,
+                })
+              ).count > 0
+            : !!(await tx.checklistItem.create({
+                data: { ...fields, tripId },
+              }));
+        }
+        if (data.operation === "place") {
+          const { operation: _, ...fields } = data;
+          void _;
+          return !!(await tx.savedPlace.create({
+            data: { ...fields, tripId },
+          }));
+        }
+        if (data.operation === "activity") {
+          if ((data.latitude === null) !== (data.longitude === null))
+            return false;
+          const target = await tx.itineraryDay.findFirst({
+            where: { id: data.dayId, tripId },
+          });
+          if (!target) return false;
+          const existing = data.id
+            ? await tx.activity.findFirst({
+                where: { id: data.id, day: { tripId } },
+              })
+            : null;
+          if (data.id && !existing) return false;
+          if (existing?.locked && existing.dayId !== target.id) return false;
+          await recordUndo(
+            tx,
+            trip,
+            existing && existing.dayId !== target.id
+              ? [existing.dayId, target.id]
+              : [target.id],
+          );
+          const last = await tx.activity.aggregate({
+            where: { dayId: target.id },
+            _max: { position: true },
+          });
+          const fields = {
+            dayId: target.id,
+            title: data.title,
+            period: data.period,
+            duration: data.duration,
+            transportation: data.transportation,
+            notes: data.notes,
+            origin: "manual",
+            category: data.category || existing?.category || "custom",
+            fixedTime: data.fixedTime === "on",
+            startMinute:
+              data.startTime === undefined
+                ? (existing?.startMinute ?? null)
+                : parseMinute(data.startTime),
+            latitude: data.latitude,
+            longitude: data.longitude,
+            estimate:
+              data.estimate === null
+                ? null
+                : toMinor(data.estimate, trip.currency),
+            position:
+              existing?.dayId === target.id
+                ? existing.position
+                : (last._max.position ?? -1) + 1,
+          };
+          return existing
+            ? !!(await tx.activity.update({
+                where: { id: existing.id },
                 data: fields,
+              }))
+            : !!(await tx.activity.create({ data: fields }));
+        }
+        if (data.operation === "dayNotes") {
+          await changeRevision(tx, trip);
+          return (
+            (
+              await tx.itineraryDay.updateMany({
+                where: { id: data.id, tripId },
+                data: { notes: data.notes },
               })
             ).count > 0
-          : !!(await tx.expense.create({ data: { ...fields, tripId } }));
-      }
-      if (data.operation === "item") {
-        const fields = { title: data.title, category: data.category };
-        return data.id
-          ? (
-              await tx.checklistItem.updateMany({
+          );
+        }
+        if (!("id" in data)) return false;
+        if (data.operation === "deleteExpense") {
+          await changeRevision(tx, trip);
+          return (
+            (await tx.expense.deleteMany({ where: { id: data.id, tripId } }))
+              .count > 0
+          );
+        }
+        if (data.operation === "deletePlace")
+          return (
+            (await tx.savedPlace.deleteMany({ where: { id: data.id, tripId } }))
+              .count > 0
+          );
+        if (data.operation === "deleteItem")
+          return (
+            (
+              await tx.checklistItem.deleteMany({
                 where: { id: data.id, tripId },
-                data: fields,
               })
             ).count > 0
-          : !!(await tx.checklistItem.create({ data: { ...fields, tripId } }));
-      }
-      if (data.operation === "place") {
-        const { operation: _, ...fields } = data;
-        void _;
-        return !!(await tx.savedPlace.create({ data: { ...fields, tripId } }));
-      }
-      if (data.operation === "activity") {
-        if ((data.latitude === null) !== (data.longitude === null))
-          return false;
-        const target = await tx.itineraryDay.findFirst({
-          where: { id: data.dayId, tripId },
-        });
-        if (!target) return false;
-        const existing = data.id
-          ? await tx.activity.findFirst({
-              where: { id: data.id, day: { tripId } },
-            })
-          : null;
-        if (data.id && !existing) return false;
-        const last = await tx.activity.aggregate({
-          where: { dayId: target.id },
-          _max: { position: true },
-        });
-        const fields = {
-          dayId: target.id,
-          title: data.title,
-          period: data.period,
-          duration: data.duration,
-          transportation: data.transportation,
-          notes: data.notes,
-          latitude: data.latitude,
-          longitude: data.longitude,
-          estimate:
-            data.estimate === null ? null : minor(data.estimate, trip.currency),
-          position:
-            existing?.dayId === target.id
-              ? existing.position
-              : (last._max.position ?? -1) + 1,
-        };
-        return existing
-          ? !!(await tx.activity.update({
-              where: { id: existing.id },
-              data: fields,
-            }))
-          : !!(await tx.activity.create({ data: fields }));
-      }
-      if (data.operation === "dayNotes")
-        return (
-          (
-            await tx.itineraryDay.updateMany({
-              where: { id: data.id, tripId },
-              data: { notes: data.notes },
-            })
-          ).count > 0
-        );
-      if (!("id" in data)) return false;
-      if (data.operation === "deleteExpense")
-        return (
-          (await tx.expense.deleteMany({ where: { id: data.id, tripId } }))
-            .count > 0
-        );
-      if (data.operation === "deletePlace")
-        return (
-          (await tx.savedPlace.deleteMany({ where: { id: data.id, tripId } }))
-            .count > 0
-        );
-      if (data.operation === "deleteItem")
-        return (
-          (
-            await tx.checklistItem.deleteMany({
-              where: { id: data.id, tripId },
-            })
-          ).count > 0
-        );
-      if (data.operation === "toggleItem") {
-        const item = await tx.checklistItem.findFirst({
-          where: { id: data.id, tripId },
-        });
-        return item
-          ? !!(await tx.checklistItem.update({
+          );
+        if (data.operation === "toggleItem") {
+          const item = await tx.checklistItem.findFirst({
+            where: { id: data.id, tripId },
+          });
+          return item
+            ? !!(await tx.checklistItem.update({
+                where: { id: item.id },
+                data: { completed: !item.completed },
+              }))
+            : false;
+        }
+        if (data.operation === "optimizeRoute") {
+          if (data.revision !== trip.revision) return false;
+          const day = await tx.itineraryDay.findFirst({
+            where: { id: data.id, tripId },
+            include: { activities: { orderBy: { position: "asc" } } },
+          });
+          if (!day) return false;
+          const preview = optimizeStops(day.activities, data.mode);
+          if (preview.current.km - preview.optimized.km < 0.00001) return false;
+          await recordUndo(tx, trip, [day.id]);
+          for (const item of retime(preview.order, data.mode))
+            await tx.activity.update({
               where: { id: item.id },
-              data: { completed: !item.completed },
-            }))
-          : false;
-      }
-      const activity = await tx.activity.findFirst({
-        where: { id: data.id, day: { tripId } },
-      });
-      if (!activity) return false;
-      if (data.operation === "deleteActivity")
-        return !!(await tx.activity.delete({ where: { id: activity.id } }));
-      if (data.operation === "toggleActivity")
-        return !!(await tx.activity.update({
-          where: { id: activity.id },
-          data: { completed: !activity.completed },
-        }));
-      const up = data.operation === "moveUp";
-      const neighbor = await tx.activity.findFirst({
-        where: {
-          dayId: activity.dayId,
-          position: up ? { lt: activity.position } : { gt: activity.position },
-        },
-        orderBy: { position: up ? "desc" : "asc" },
-      });
-      if (!neighbor) return false;
-      await tx.activity.update({
-        where: { id: neighbor.id },
-        data: { position: activity.position },
-      });
-      await tx.activity.update({
-        where: { id: activity.id },
-        data: { position: neighbor.position },
-      });
-      return true;
-    });
+              data: { position: item.position, startMinute: item.startMinute },
+            });
+          return true;
+        }
+        if (!data.id) return false;
+        const activity = await tx.activity.findFirst({
+          where: { id: data.id, day: { tripId } },
+        });
+        if (!activity) return false;
+        if (data.operation === "reorderActivity") {
+          if (data.revision !== trip.revision || activity.locked) return false;
+          const day = await tx.itineraryDay.findFirst({
+            where: { id: data.dayId, tripId },
+            include: { activities: { orderBy: { position: "asc" } } },
+          });
+          if (!day || data.before === activity.id) return false;
+          const ordered = day.activities.filter(
+            (item) => item.id !== activity.id,
+          );
+          const index = data.before
+            ? ordered.findIndex((item) => item.id === data.before)
+            : ordered.length;
+          if (index < 0) return false;
+          ordered.splice(index, 0, activity);
+          await recordUndo(
+            tx,
+            trip,
+            day.id === activity.dayId ? [day.id] : [day.id, activity.dayId],
+          );
+          for (const item of retime(ordered, trip.transportation))
+            await tx.activity.update({
+              where: { id: item.id },
+              data: {
+                dayId: day.id,
+                position: item.position,
+                startMinute: item.startMinute,
+              },
+            });
+          return true;
+        }
+        if (data.operation === "deleteActivity") {
+          if (activity.locked) return false;
+          await recordUndo(tx, trip, [activity.dayId]);
+          return !!(await tx.activity.delete({ where: { id: activity.id } }));
+        }
+        if (data.operation === "toggleLock") {
+          await recordUndo(tx, trip, [activity.dayId]);
+          await tx.activity.update({
+            where: { id: activity.id },
+            data: { locked: !activity.locked },
+          });
+          return true;
+        }
+        if (data.operation === "duplicateActivity") {
+          const { id, updatedAt, ...fields } = activity;
+          void id;
+          void updatedAt;
+          const last = await tx.activity.aggregate({
+            where: { dayId: activity.dayId },
+            _max: { position: true },
+          });
+          await recordUndo(tx, trip, [activity.dayId]);
+          await tx.activity.create({
+            data: {
+              ...fields,
+              origin: "manual",
+              title: (fields.title + " (copy)").slice(0, 120),
+              position: (last._max.position ?? -1) + 1,
+              locked: false,
+              fixedTime: false,
+              completed: false,
+            },
+          });
+          return true;
+        }
+        if (data.operation === "toggleActivity") {
+          await changeRevision(tx, trip);
+          return !!(await tx.activity.update({
+            where: { id: activity.id },
+            data: { completed: !activity.completed },
+          }));
+        }
+        if (activity.locked || !["moveUp", "moveDown"].includes(data.operation))
+          return false;
+        const ordered = await tx.activity.findMany({
+          where: { dayId: activity.dayId },
+          orderBy: { position: "asc" },
+        });
+        const position = ordered.findIndex((item) => item.id === activity.id);
+        const neighbor = position + (data.operation === "moveUp" ? -1 : 1);
+        if (!ordered[neighbor] || ordered[neighbor].locked) return false;
+        [ordered[position], ordered[neighbor]] = [
+          ordered[neighbor],
+          ordered[position],
+        ];
+        await recordUndo(tx, trip, [activity.dayId]);
+        for (const item of retime(ordered, trip.transportation))
+          await tx.activity.update({
+            where: { id: item.id },
+            data: { position: item.position, startMinute: item.startMinute },
+          });
+        return true;
+      },
+      { timeout: 10000 },
+    );
     if (!changed) return failure("This change could not be applied.");
   } catch {
     return failure("The change could not be saved. Try again.");

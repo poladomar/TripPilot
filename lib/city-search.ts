@@ -1,11 +1,19 @@
 import catalog from "./catalog.json";
 import cityIndex from "./city-index.json";
+import { distanceKm } from "./routing";
 
 export type TripLocation = {
   destination: string;
   latitude: number;
   longitude: number;
 };
+
+export function changedDestination(before: TripLocation, after: TripLocation) {
+  return (
+    normalizeCityName(before.destination) !==
+      normalizeCityName(after.destination) || distanceKm(before, after) > 0.6
+  );
+}
 
 export type SearchCity = {
   id: number;
@@ -24,6 +32,23 @@ const catalogIds: Record<string, number> = {
   paris: 2988507,
   "new-york": 5128581,
   "cape-town": 3369157,
+  riga: 456172,
+  tallinn: 588409,
+  vilnius: 593116,
+  warsaw: 756135,
+  prague: 3067696,
+  budapest: 3054643,
+  vienna: 2761369,
+  berlin: 2950159,
+  amsterdam: 2759794,
+  london: 2643743,
+  barcelona: 3128760,
+  madrid: 3117735,
+  milan: 3173435,
+  istanbul: 745044,
+  baku: 587084,
+  dubai: 292223,
+  tokyo: 1850147,
 };
 const regionNames = new Intl.DisplayNames(["en"], { type: "region" });
 const rows = cityIndex as [number, string, string, number, number, string][];

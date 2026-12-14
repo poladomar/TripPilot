@@ -131,6 +131,7 @@ export type Place = {
   category: string;
   latitude: number;
   longitude: number;
+  sourceUrl?: string;
 };
 export function itinerary(
   trip: {

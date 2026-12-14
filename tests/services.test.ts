@@ -1,7 +1,11 @@
 import { afterEach, expect, it, vi } from "vitest";
-const cache = vi.hoisted(() => ({ findUnique: vi.fn(), upsert: vi.fn() }));
+const cache = vi.hoisted(() => ({
+  findUnique: vi.fn(),
+  upsert: vi.fn(),
+  deleteMany: vi.fn(async () => ({ count: 0 })),
+}));
 vi.mock("../lib/db", () => ({ db: { apiCache: cache } }));
-vi.mock("../lib/auth", () => ({ allow: () => true }));
+vi.mock("../lib/limits", () => ({ allow: () => true }));
 import { attractions, exchange, searchPlaces } from "../lib/services";
 afterEach(() => {
   vi.unstubAllGlobals();

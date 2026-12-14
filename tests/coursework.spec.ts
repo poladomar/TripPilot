@@ -81,7 +81,7 @@ test("registration, trip and expense lifecycle, ownership, persistent session an
   await expect(
     activity.getByRole("button", { name: "Mark incomplete" }),
   ).toBeVisible();
-  const notes = page.getByLabel("Personal notes");
+  const notes = page.getByRole("textbox", { name: "Personal notes", exact: true });
   await notes.fill("Bring a sketchbook");
   await notes.press("Tab");
   await page.getByRole("heading", { name: "Day-by-day itinerary" }).click();
@@ -107,7 +107,7 @@ test("registration, trip and expense lifecycle, ownership, persistent session an
   await expect(page.getByText(/1 of \d+ items completed/)).toBeVisible();
   await page.reload();
   await expect(page.getByText("Lunch", { exact: true })).toBeVisible();
-  await expect(page.getByLabel("Personal notes")).toHaveValue(
+  await expect(page.getByRole("textbox", { name: "Personal notes", exact: true })).toHaveValue(
     "Bring a sketchbook",
   );
   const other = await browser.newContext({
@@ -249,12 +249,10 @@ test("city suggestions use strict prefixes and support keyboard selection and of
   await expect(
     page.getByRole("heading", { name: "Cities by country" }),
   ).toBeVisible();
-  await expect(
-    page
-      .getByRole("listitem")
-      .filter({ has: page.getByText("Riga", { exact: true }) })
-      .getByRole("link", { name: "Plan a trip" }),
-  ).toHaveAttribute("href", /destination=Riga/);
+  await page.getByRole("link", { name: /^Riga, Latvia/ }).click();
+  await expect(page).toHaveURL("/destinations/riga");
+  await expect(page.getByRole("heading", { level: 1, name: /^Riga/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Plan a trip", exact: true })).toHaveAttribute("href", /destination=Riga/);
 });
 
 test("the wizard keeps city selection and dates in sync and previews the saved plan", async ({
@@ -307,8 +305,8 @@ test("the wizard keeps city selection and dates in sync and previews the saved p
   await riga.click();
   await continueButton.click();
 
-  const start = page.getByLabel("Start date");
-  const end = page.getByLabel("End date");
+  const start = page.getByLabel("Start date", { exact: true }).filter({ visible: true });
+  const end = page.getByLabel("End date", { exact: true }).filter({ visible: true });
   await start.fill("2028-02-28");
   await expect(end).toHaveValue("2028-02-28");
   await expect(end).toHaveAttribute("min", "2028-02-28");
@@ -406,13 +404,14 @@ test("the wizard keeps city selection and dates in sync and previews the saved p
   ).toBeVisible();
   await expectAccessibleLayout(page);
 
-  const notes = page.getByLabel("Personal notes").first();
+  const notes = page.getByRole("textbox", { name: "Personal notes", exact: true }).first();
   await notes.fill("Keep the sketchbook on day one.");
   await page.getByRole("button", { name: "Save day notes" }).first().click();
   await expect(
     notes.locator("xpath=ancestor::form").getByRole("status"),
   ).toHaveText("Saved.");
   await page.getByRole("link", { name: "Edit trip" }).click();
+  await expect(page.getByRole("heading", { name: "Edit trip", exact: true })).toBeVisible();
   await continueButton.click();
   await end.fill("2028-03-02");
   await continueButton.click();
@@ -428,7 +427,7 @@ test("profile changes, password rotation and account deletion", async ({
 }) => {
   await register(page, "Profile traveler");
   await page.getByRole("link", { name: "Profile", exact: true }).click();
-  await page.getByLabel("Name", { exact: true }).fill("Updated traveler");
+  await page.getByRole("textbox", { name: "Name", exact: true }).fill("Updated traveler");
   await page.getByLabel("Preferred currency").selectOption("USD");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByRole("status")).toHaveText("Profile saved.");

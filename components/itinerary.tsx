@@ -19,6 +19,13 @@ import {
 import { Field, Form, Select, type Action } from "./form";
 import { TripButton } from "./budget";
 import { ActivityPhoto } from "./activity-photo";
+import {
+  DayDrop,
+  DragActivity,
+  ItineraryDrag,
+  ShowOnMap,
+} from "./itinerary-drag";
+import { formatMinute, scheduledStart, scheduleWarnings, timeOfDay } from "@/lib/schedule";
 
 const periodIcons = { Morning: Sunrise, Afternoon: Sun, Evening: Moon };
 function ActivityFields({
@@ -60,8 +67,23 @@ function ActivityFields({
         />
       </Field>
       <div className="two">
-        <Field label="Time of day">
-          <Select name="period" options={periods} value={item?.period} />
+        <Field label="Start time">
+          <input
+            name="startTime"
+            type="time"
+            defaultValue={item ? formatMinute(scheduledStart(item)) : undefined}
+          />
+        </Field>
+        <Field label="Category">
+          <input
+            name="category"
+            maxLength={80}
+            defaultValue={item?.category ?? ""}
+            placeholder="e.g. Sightseeing"
+          />
+        </Field>
+        <Field label="Time of day without a start time">
+          <Select name="period" options={periods} value={item ? timeOfDay(scheduledStart(item)) : undefined} />
         </Field>
         <Field label="Duration in minutes">
           <input
@@ -96,6 +118,14 @@ function ActivityFields({
           />
         </Field>
       </div>
+      <label className="row">
+        <input
+          type="checkbox"
+          name="fixedTime"
+          defaultChecked={item?.fixedTime}
+        />{" "}
+        Keep this start time when reordering
+      </label>
       <Field label="Activity notes">
         <textarea name="notes" maxLength={2000} defaultValue={item?.notes} />
       </Field>
@@ -131,10 +161,16 @@ export function Itinerary({
   days,
   currency,
   action,
+  transport,
+  revision,
+  canUndo,
 }: {
   days: (ItineraryDay & { activities: Activity[] })[];
   currency: string;
   action: Action;
+  transport: string;
+  revision: number;
+  canUndo: boolean;
 }) {
   return (
     <section className="panel stack trip-itinerary" id="itinerary">
@@ -153,133 +189,237 @@ export function Itinerary({
           action={action}
           operation="regenerate"
           label="Regenerate itinerary"
-          confirm="Replace all activities with a new itinerary? Day notes will be kept."
+          confirm="Replace generated activities for the whole trip? Locked and manually entered activities and day notes will be kept."
         />
       </div>
-      {days.map((day, index) => (
-        <details
-          className="itinerary-day"
-          key={day.id}
-          open={index === 0 || undefined}
+      <details className="itinerary-options">
+        <summary>Regeneration options</summary>
+        <Form
+          action={action}
+          label="Regenerate including manual activities"
+          confirm="Replace unlocked activities, including manually entered ones?"
+          compact
         >
-          <summary>
-            <strong>Day {index + 1}</strong>
-            <time dateTime={day.date}>{tripDayLabel(day.date)}</time>
-            <span className="day-activity-count">
-              {day.activities.length}{" "}
-              {day.activities.length === 1 ? "activity" : "activities"}
-            </span>
-            <ChevronDown size={18} aria-hidden="true" />
-          </summary>
-          <div className="stack itinerary-day-body">
-            {day.activities.map((item, position) => {
-              const PeriodIcon =
-                periodIcons[item.period as keyof typeof periodIcons] ?? Clock3;
-              return (
-                <article className="itinerary-activity" key={item.id}>
-                  <span className="activity-period-icon">
-                    <PeriodIcon size={19} aria-hidden="true" />
-                  </span>
-                  <div className="stack tight activity-content">
-                    <div className="activity-intro">
-                      <div className="stack tight">
-                        <div className="activity-period">
-                          <span>{item.period}</span>
-                          {item.completed && (
-                            <span className="activity-completed">
-                              <BadgeCheck size={16} aria-hidden="true" />{" "}
-                              Completed
-                            </span>
-                          )}
+          <input type="hidden" name="operation" value="regenerate" />
+          <input type="hidden" name="replaceManual" value="on" />
+          <p>
+            By default, only generated activities are replaced. Locked
+            activities and day notes are kept.
+          </p>
+        </Form>
+      </details>
+      {canUndo && (
+        <TripButton
+          action={action}
+          operation="undoItinerary"
+          label="Undo last itinerary change"
+        />
+      )}
+      <ItineraryDrag action={action} revision={revision}>
+        {days.map((day, index) => (
+          <details
+            className="itinerary-day"
+            key={day.id}
+            open={index === 0 || undefined}
+          >
+            <summary>
+              <strong>Day {index + 1}</strong>
+              <time dateTime={day.date}>{tripDayLabel(day.date)}</time>
+              <span className="day-activity-count">
+                {day.activities.length}{" "}
+                {day.activities.length === 1 ? "activity" : "activities"}
+              </span>
+              <ChevronDown size={18} aria-hidden="true" />
+            </summary>
+            <div className="stack itinerary-day-body">
+              {scheduleWarnings(day.activities, transport).map((issue) => (
+                <p className="schedule-warning" key={issue}>
+                  {issue}
+                </p>
+              ))}
+              {day.activities.map((item, position) => {
+                const start = scheduledStart(item);
+                const period = timeOfDay(start);
+                const PeriodIcon = periodIcons[period];
+                return (
+                  <DragActivity
+                    id={item.id}
+                    dayId={day.id}
+                    title={item.title}
+                    locked={item.locked}
+                    key={item.id}
+                  >
+                    <span className="activity-period-icon">
+                      <PeriodIcon size={19} aria-hidden="true" />
+                    </span>
+                    <div className="stack tight activity-content">
+                      <div className="activity-intro">
+                        <div className="stack tight">
+                          <div className="activity-period">
+                            <span>{period}</span>
+                            {item.locked && <span className="tag">Locked</span>}
+                            {item.completed && (
+                              <span className="activity-completed">
+                                <BadgeCheck size={16} aria-hidden="true" />{" "}
+                                Completed
+                              </span>
+                            )}
+                          </div>
+                          <h3>{item.title}</h3>
+                          <p className="activity-meta">
+                            <Clock3 size={15} aria-hidden="true" />{" "}
+                            {formatMinute(start)}–
+                            {formatMinute(start + item.duration)}{" "}
+                            · {item.duration} min · {item.transportation}
+                            {item.estimate !== null
+                              ? " · Estimated " + money(item.estimate, currency)
+                              : ""}
+                          </p>
                         </div>
-                        <h3>{item.title}</h3>
-                        <p className="activity-meta">
-                          <Clock3 size={15} aria-hidden="true" />{" "}
-                          {item.duration} min · {item.transportation}
-                          {item.estimate !== null
-                            ? " · Estimated " + money(item.estimate, currency)
-                            : ""}
-                        </p>
+                        <ActivityPhoto title={item.title} />
                       </div>
-                      <ActivityPhoto title={item.title} />
-                    </div>
-                    {item.notes && (
-                      <p className="activity-notes">{item.notes}</p>
-                    )}
-                    <div className="row activity-actions">
-                      <TripButton
-                        action={action}
-                        id={item.id}
-                        operation="toggleActivity"
-                        label={
-                          item.completed ? "Mark incomplete" : "Mark completed"
-                        }
-                      />
-                      {position > 0 && (
+                      {item.plannedFor && (
+                        <p className="activity-source">
+                          Planned for {item.plannedFor} ·{" "}
+                          {item.sourceName ??
+                            (item.origin === "manual"
+                              ? "Manually edited"
+                              : "Planning suggestion")}
+                        </p>
+                      )}
+                      {item.description && <p>{item.description}</p>}
+                      {item.sourceUrl && (
+                        <a
+                          className="text-link"
+                          href={item.sourceUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          {item.sourceName ?? "Place information"}
+                        </a>
+                      )}
+                      {item.notes && (
+                        <p className="activity-notes">{item.notes}</p>
+                      )}
+                      <div className="row activity-actions">
                         <TripButton
                           action={action}
                           id={item.id}
-                          operation="moveUp"
-                          label="Move up"
+                          operation="toggleActivity"
+                          label={
+                            item.completed
+                              ? "Mark incomplete"
+                              : "Mark completed"
+                          }
                         />
-                      )}
-                      {position < day.activities.length - 1 && (
                         <TripButton
                           action={action}
                           id={item.id}
-                          operation="moveDown"
-                          label="Move down"
+                          operation="toggleLock"
+                          label={
+                            item.locked ? "Unlock activity" : "Lock activity"
+                          }
                         />
-                      )}
+                        {item.latitude !== null && item.longitude !== null && (
+                          <ShowOnMap id={item.id} date={day.date} />
+                        )}
+                        {!item.locked && position > 0 && (
+                          <TripButton
+                            action={action}
+                            id={item.id}
+                            operation="moveUp"
+                            label="Move up"
+                          />
+                        )}
+                        {!item.locked &&
+                          position < day.activities.length - 1 && (
+                            <TripButton
+                              action={action}
+                              id={item.id}
+                              operation="moveDown"
+                              label="Move down"
+                            />
+                          )}
+                      </div>
+                      <details className="activity-edit">
+                        <summary>Edit or move activity</summary>
+                        <Form action={action} label="Save activity" auto>
+                          <ActivityFields
+                            item={item}
+                            days={days}
+                            dayId={day.id}
+                            currency={currency}
+                            selectDay
+                          />
+                        </Form>
+                        <TripButton
+                          action={action}
+                          id={item.id}
+                          operation="duplicateActivity"
+                          label="Duplicate activity"
+                        />
+                        {!item.locked && (
+                          <TripButton
+                            action={action}
+                            id={item.id}
+                            operation="deleteActivity"
+                            label="Delete activity"
+                            confirm="Delete this activity?"
+                          />
+                        )}
+                      </details>
                     </div>
-                    <details className="activity-edit">
-                      <summary>Edit or move activity</summary>
-                      <Form action={action} label="Save activity" auto>
-                        <ActivityFields
-                          item={item}
-                          days={days}
-                          dayId={day.id}
-                          currency={currency}
-                          selectDay
-                        />
-                      </Form>
-                      <TripButton
-                        action={action}
-                        id={item.id}
-                        operation="deleteActivity"
-                        label="Delete activity"
-                        confirm="Delete this activity?"
-                      />
-                    </details>
-                  </div>
-                </article>
-              );
-            })}
-            {!day.activities.length && <p>No activities for this day.</p>}
-            <details>
-              <summary>Add an activity</summary>
-              <Form action={action} label="Add activity" reset>
-                <ActivityFields
-                  days={days}
-                  dayId={day.id}
-                  currency={currency}
-                />
+                  </DragActivity>
+                );
+              })}
+              {!day.activities.length && <p>No activities for this day.</p>}
+              <DayDrop dayId={day.id} title={`Day ${index + 1}`} />
+              <TripButton
+                action={action}
+                id={day.id}
+                operation="regenerate"
+                label="Regenerate this day"
+                confirm="Replace generated activities for this day? Locked activities and notes will stay."
+              />
+              <details>
+                <summary>Alternative activity ideas</summary>
+                <ul className="activity-alternatives">
+                  <li>
+                    Visit a museum or gallery if the weather is unsuitable.
+                  </li>
+                  <li>
+                    Look for a local park or public square for an outdoor break.
+                  </li>
+                  <li>
+                    Explore a nearby market or café for a flexible meal break.
+                  </li>
+                </ul>
+              </details>
+              <details>
+                <summary>Add an activity</summary>
+                <Form action={action} label="Add activity" reset>
+                  <ActivityFields
+                    days={days}
+                    dayId={day.id}
+                    currency={currency}
+                  />
+                </Form>
+              </details>
+              <Form action={action} label="Save day notes" auto>
+                <input type="hidden" name="operation" value="dayNotes" />
+                <input type="hidden" name="id" value={day.id} />
+                <Field label="Personal notes">
+                  <textarea
+                    name="notes"
+                    defaultValue={day.notes}
+                    maxLength={2000}
+                  />
+                </Field>
               </Form>
-            </details>
-            <Form action={action} label="Save day notes" auto>
-              <input type="hidden" name="operation" value="dayNotes" />
-              <input type="hidden" name="id" value={day.id} />
-              <Field label="Personal notes">
-                <textarea
-                  name="notes"
-                  defaultValue={day.notes}
-                  maxLength={2000}
-                />
-              </Field>
-            </Form>
-          </div>
-        </details>
-      ))}
+            </div>
+          </details>
+        ))}
+      </ItineraryDrag>
     </section>
   );
 }

@@ -19,6 +19,7 @@ model User {
 }
 model Session {
  token String @id
+ id String? @unique @default(cuid())
  userId String
  expiresAt DateTime
  createdAt DateTime @default(now())
@@ -29,6 +30,7 @@ model Session {
 model UserPreferences {
  userId String @id
  currency String @default("EUR")
+ timeZone String @default("Europe/Riga")
  updatedAt DateTime @updatedAt
  user User @relation(fields:[userId], references:[id], onDelete:Cascade)
 }
@@ -71,6 +73,10 @@ model Trip {
  accommodation String
  transportation String
  interests String
+ pace String @default("Balanced")
+ timeZone String?
+ archivedAt DateTime?
+ revision Int @default(0)
  createdAt DateTime @default(now())
  updatedAt DateTime @updatedAt
  user User @relation(fields:[userId], references:[id], onDelete:Cascade)
@@ -78,6 +84,9 @@ model Trip {
  expenses Expense[]
  checklist ChecklistItem[]
  places SavedPlace[]
+ allocations BudgetAllocation[]
+ share TripShare?
+ undo TripUndo?
  @@index([userId,startDate])
 }
 model ItineraryDay {
@@ -102,6 +111,15 @@ model Activity {
  completed Boolean @default(false)
  latitude Float?
  longitude Float?
+ origin String @default("manual")
+ locked Boolean @default(false)
+ fixedTime Boolean @default(false)
+ startMinute Int?
+ category String?
+ sourceName String?
+ sourceUrl String?
+ description String @default("")
+ plannedFor String?
  updatedAt DateTime @updatedAt
  day ItineraryDay @relation(fields:[dayId], references:[id], onDelete:Cascade)
  @@index([dayId,position])
@@ -113,10 +131,43 @@ model Expense {
  category String
  amount Int
  actual Boolean
+ spentOn String?
+ notes String @default("")
+ originalAmount Int?
+ originalCurrency String?
+ exchangeRate String?
+ exchangeDate String?
  createdAt DateTime @default(now())
  updatedAt DateTime @updatedAt
  trip Trip @relation(fields:[tripId], references:[id], onDelete:Cascade)
  @@index([tripId])
+ @@index([tripId, spentOn])
+}
+model BudgetAllocation {
+ tripId String
+ category String
+ percent Int
+ trip Trip @relation(fields:[tripId], references:[id], onDelete:Cascade)
+ @@id([tripId, category])
+}
+model TripShare {
+ tripId String @id
+ tokenHash String @unique
+ expiresAt DateTime
+ itinerary Boolean @default(true)
+ budget Boolean @default(false)
+ checklist Boolean @default(false)
+ notes Boolean @default(false)
+ createdAt DateTime @default(now())
+ trip Trip @relation(fields:[tripId], references:[id], onDelete:Cascade)
+ @@index([expiresAt])
+}
+model TripUndo {
+ tripId String @id
+ revision Int
+ snapshot String
+ createdAt DateTime @default(now())
+ trip Trip @relation(fields:[tripId], references:[id], onDelete:Cascade)
 }
 model ChecklistItem {
  id String @id @default(cuid())
