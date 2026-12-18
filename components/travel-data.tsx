@@ -163,7 +163,7 @@ export function WeatherPanel({
               <p>
                 {start && start > (data.daily.time.at(-1) ?? "")
                   ? "Forecasts appear as your dates enter the 16-day forecast window."
-                  : "No provider forecast is available for these dates."}
+                  : "No forecast is available for these dates."}
               </p>
             ))}
           {action && outlook.size > 0 && (

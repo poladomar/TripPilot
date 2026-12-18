@@ -19,7 +19,7 @@ import {
 export const metadata = {
   title: "Explore destinations",
   description:
-    "Browse curated cities by region or travel style and search for your next destination.",
+    "Search for a city or filter destinations by country, region and travel style.",
   alternates: { canonical: "/destinations" },
   openGraph: {
     title: "Explore destinations",
@@ -140,9 +140,6 @@ export default async function Page({
   return (
     <div className="shell page stack">
       <h1>Explore destinations</h1>
-      <p>
-        Browse the curated catalog or search for a city anywhere in the world.
-      </p>
       <form className="panel form" action="/destinations">
         <div className="grid destination-filters">
           <PublicCitySearch key={query} initialValue={query} />
@@ -168,52 +165,57 @@ export default async function Page({
                 ))}
             </select>
           </label>
-          <label className="field">
-            Interest
-            <select name="interest" defaultValue={interest}>
-              <option value="">All interests</option>
-              {interests.map((item) => (
-                <option key={item}>{item}</option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            Destination type
-            <select name="type" defaultValue={type}>
-              <option value="">All types</option>
-              <option>City break</option>
-              <option>Coastal city</option>
-            </select>
-          </label>
-          <label className="field">
-            Budget level
-            <select name="budget" defaultValue={budget}>
-              <option value="">Any budget</option>
-              <option value="Budget">Budget itinerary ideas</option>
-              <option value="Luxury">Luxury itinerary ideas</option>
-            </select>
-          </label>
-          <label className="field">
-            Featured season
-            <select name="season" defaultValue={season}>
-              <option value="">Any season</option>
-              <option>Spring</option>
-            </select>
-          </label>
-          <label className="field">
-            Travel style
-            <select name="style" defaultValue={style}>
-              <option value="">All styles</option>
-              {styles.map((style) => (
-                <option key={style}>{style}</option>
-              ))}
-            </select>
-          </label>
         </div>
+        <details open={Boolean(interest || type || budget || season || style) || undefined}>
+          <summary>More filters</summary>
+          <div className="grid destination-filters">
+            <label className="field">
+              Interest
+              <select name="interest" defaultValue={interest}>
+                <option value="">All interests</option>
+                {interests.map((item) => (
+                  <option key={item}>{item}</option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              Destination type
+              <select name="type" defaultValue={type}>
+                <option value="">All types</option>
+                <option>City break</option>
+                <option>Coastal city</option>
+              </select>
+            </label>
+            <label className="field">
+              Budget ideas
+              <select name="budget" defaultValue={budget}>
+                <option value="">Any budget</option>
+                <option>Budget</option>
+                <option>Luxury</option>
+              </select>
+            </label>
+            <label className="field">
+              Season
+              <select name="season" defaultValue={season}>
+                <option value="">Any season</option>
+                <option>Spring</option>
+              </select>
+            </label>
+            <label className="field">
+              Travel style
+              <select name="style" defaultValue={style}>
+                <option value="">All styles</option>
+                {styles.map((style) => (
+                  <option key={style}>{style}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </details>
         <div className="row">
           <button className="button primary">Search destinations</button>
           <Link className="text-link" href="/destinations">
-            Clear filters
+            Clear search and filters
           </Link>
           <Link className="text-link" href="/destinations/compare">
             Compare destinations
@@ -227,7 +229,7 @@ export default async function Page({
           ))}
         </div>
       ) : !showCityResults ? (
-        <p>No curated destinations match these filters.</p>
+        <p>No destinations match these filters.</p>
       ) : null}
       {showCityResults && (
         <Suspense fallback={<p role="status">Loading city results…</p>}>

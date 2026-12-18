@@ -48,7 +48,7 @@ test("registration, trip and expense lifecycle, ownership, persistent session an
   await page.goto("/dashboard");
   await expect(page).toHaveURL(/\/login/);
   const email = await register(page, "Coursework traveler");
-  await page.getByRole("link", { name: "New trip" }).click();
+  await page.getByRole("link", { name: "Create trip", exact: true }).click();
   await page.getByRole("button", { name: "Lisbon", exact: true }).click();
   await page.getByLabel("Departure location").fill("Riga Airport");
   await wizard(page);
@@ -110,11 +110,28 @@ test("registration, trip and expense lifecycle, ownership, persistent session an
   await expect(page.getByRole("textbox", { name: "Personal notes", exact: true })).toHaveValue(
     "Bring a sketchbook",
   );
+  const day = await page.locator("#itinerary time").first().getAttribute("datetime");
+  const privateAddress = new URL(privateUrl);
+  const tripApi = privateAddress.origin + "/api" + privateAddress.pathname;
+  const privateEndpoints = [
+    `${privateUrl}/export?format=csv`,
+    `${tripApi}/conversion?to=EUR`,
+    `${tripApi}/route?date=${day}&mode=Walking`,
+  ];
+  for (const endpoint of privateEndpoints) {
+    const response = await page.request.get(endpoint);
+    expect(response.status()).toBe(200);
+    expect(response.headers()["cache-control"]).toContain("no-store");
+  }
   const other = await browser.newContext({
     baseURL: new URL(privateUrl).origin,
   });
   const stranger = await other.newPage();
+  for (const endpoint of privateEndpoints)
+    expect((await stranger.request.get(endpoint)).status()).toBe(401);
   await register(stranger, "Separate traveler");
+  for (const endpoint of privateEndpoints)
+    expect((await stranger.request.get(endpoint)).status()).toBe(404);
   await stranger.goto(privateUrl);
   await expect(
     stranger.getByRole("heading", { name: "Page unavailable" }),
@@ -136,6 +153,7 @@ test("registration, trip and expense lifecycle, ownership, persistent session an
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Delete trip", exact: true }).click();
   await expect(page).toHaveURL(/\/dashboard/);
+  await page.getByRole("button", { name: /Account menu for/ }).click();
   await page.getByRole("button", { name: "Log out" }).click();
   await expect(page).toHaveURL("/");
   await page.goto("/dashboard");
@@ -163,6 +181,11 @@ test("public and sign-up pages fit the viewport and pass automated accessibility
   page,
   request,
 }) => {
+  const response = await request.get("/");
+  expect(response.headers()["x-content-type-options"]).toBe("nosniff");
+  expect(response.headers()["x-frame-options"]).toBe("DENY");
+  expect(response.headers()["content-security-policy"]).toContain("form-action 'self'");
+  expect(response.headers()["content-security-policy"]).toContain("object-src 'none'");
   for (const path of ["/", "/register"]) {
     await page.goto(path);
     await expectAccessibleLayout(page);
@@ -240,7 +263,7 @@ test("city suggestions use strict prefixes and support keyboard selection and of
   await explorer.fill("Ríg");
   await expect(suggestions.getByRole("option", { name: /Riga/ })).toBeVisible();
   await expect(
-    page.getByText("Showing cities from the offline index."),
+    page.getByText("Live search is unavailable. Showing saved suggestions."),
   ).toBeVisible();
   await suggestions.getByRole("option", { name: /Riga/ }).click();
   await expect(explorer).toHaveValue("Riga, Latvia");
@@ -262,7 +285,7 @@ test("the wizard keeps city selection and dates in sync and previews the saved p
     route.fulfill({ status: 503, json: { error: "Provider unavailable" } }),
   );
   await register(page, "Date tester");
-  await page.getByRole("link", { name: "New trip" }).click();
+  await page.getByRole("link", { name: "Create trip", exact: true }).click();
   const city = page.getByRole("combobox", { name: "Find a city" });
   const departure = page.getByRole("combobox", { name: "Departure location" });
   const continueButton = page.getByRole("button", { name: "Continue" });
@@ -426,7 +449,8 @@ test("profile changes, password rotation and account deletion", async ({
   page,
 }) => {
   await register(page, "Profile traveler");
-  await page.getByRole("link", { name: "Profile", exact: true }).click();
+  await page.getByRole("button", { name: /Account menu for/ }).click();
+  await page.getByRole("link", { name: "Profile settings" }).click();
   await page.getByRole("textbox", { name: "Name", exact: true }).fill("Updated traveler");
   await page.getByLabel("Preferred currency").selectOption("USD");
   await page.getByRole("button", { name: "Save", exact: true }).click();

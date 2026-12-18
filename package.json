@@ -33,6 +33,12 @@
     "tailwind-merge": "^3.5.0",
     "zod": "^4.3.0"
   },
+  "overrides": {
+    "@prisma/config": {
+      "deepmerge-ts": "8.0.2",
+      "effect": "3.22.1"
+    }
+  },
   "devDependencies": {
     "@axe-core/playwright": "^4.11.0",
     "@playwright/test": "^1.58.0",

@@ -132,7 +132,6 @@ export default async function Page({ params }: Props) {
           />
         )}
         <div className="hero-content">
-          <span className="kicker">{city.region}</span>
           <h1>
             {city.name}, {city.country}
           </h1>

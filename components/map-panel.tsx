@@ -212,8 +212,7 @@ export function MapPanel({
       </div>
       {attractions?.failed ? (
         <p>
-          Nearby attractions are temporarily unavailable. Saved places and
-          itinerary markers still work.
+          Nearby attractions are unavailable. You can still view your saved places.
         </p>
       ) : (
         <p>Attraction listings from OpenStreetMap.</p>
@@ -241,7 +240,7 @@ export function MapPanel({
               {km(route.km)} · {minutes(route.minutes)}
             </strong>{" "}
             {roadRoute
-              ? "OSRM road or path route"
+              ? "Route along roads or paths (OSRM)"
               : "Approximate straight-line distance and travel time"}
           </p>
           <details>
@@ -290,7 +289,7 @@ export function MapPanel({
             </button>
           </div>
           {showOptimization && (
-            <div className="panel stack tight">
+            <div className="stack tight route-proposal">
               <h3>Proposed route order</h3>
               <p>
                 Straight-line estimate {km(optimization.current.km)} →{" "}

@@ -1,9 +1,9 @@
 import Image from "next/image";
 import Link from "next/link";
-import { Bookmark, CalendarDays, Compass, Plus } from "lucide-react";
+import { Bookmark, CalendarDays, Compass } from "lucide-react";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
-import { logout, mutateTrip } from "@/lib/actions";
+import { mutateTrip } from "@/lib/actions";
 import {
   budgetSummary,
   dates,
@@ -67,6 +67,7 @@ export default async function Page({
   ]);
   const next = trips.find((trip) => status(trip, today) === "Upcoming");
   const ongoing = trips.find((trip) => status(trip, today) === "Active");
+  const currentTrip = ongoing ?? next;
   const completed = trips.filter((trip) => trip.endDate < today);
   const countries = new Set(
     completed
@@ -118,62 +119,43 @@ export default async function Page({
     : 0;
   return (
     <div className="shell page stack dashboard">
-      <header className="dashboard-intro">
-        <div>
-          <h1>Welcome, {user.name}</h1>
-          <p>Keep your itinerary, spending and packing together.</p>
-        </div>
-        <div className="row">
-          <Link className="button primary" href="/trips/new">
-            <Plus size={18} aria-hidden="true" /> New trip
-          </Link>
-          <Link href="/dashboard/profile" className="button outline">
-            Profile
-          </Link>
-          <form action={logout}>
-            <button className="button outline">Log out</button>
-          </form>
-        </div>
-      </header>
+      <h1>Welcome, {user.name}</h1>
       <dl className="dashboard-stats">
-        <div className="panel">
+        <div>
           <dt>Total trips</dt>
           <dd>{trips.length}</dd>
         </div>
-        <div className="panel">
+        <div>
           <dt>Completed trips</dt>
           <dd>{completed.length}</dd>
         </div>
-        <div className="panel">
+        <div>
           <dt>Visited countries</dt>
           <dd>{countries.size}</dd>
         </div>
-        <div className="panel">
+        <div>
           <dt>Next departure</dt>
           <dd>
             {next
               ? `${nextDays} ${nextDays === 1 ? "day" : "days"}`
               : ongoing
                 ? "Trip in progress"
-                : "No date set"}
+                : "No upcoming trip"}
           </dd>
         </div>
       </dl>
-      {(ongoing || next) && (
+      {currentTrip && (
         <section className="panel split-heading dashboard-next">
           <div>
-            <h2>{(ongoing ?? next)!.destination}</h2>
+            <h2>{currentTrip.destination}</h2>
             <p>
-              {ongoing ? "Travel dates in progress" : "Next upcoming trip"} ·{" "}
-              {tripRangeLabel(
-                (ongoing ?? next)!.startDate,
-                (ongoing ?? next)!.endDate,
-              )}
+              {ongoing ? "Trip in progress" : "Next trip"} ·{" "}
+              {tripRangeLabel(currentTrip.startDate, currentTrip.endDate)}
             </p>
           </div>
           <Link
             className="button primary"
-            href={`/trips/${(ongoing ?? next)!.id}`}
+            href={`/trips/${currentTrip.id}`}
           >
             Continue planning
           </Link>
@@ -181,7 +163,7 @@ export default async function Page({
       )}
       <section className="stack" aria-labelledby="my-trips-title">
         <h2 id="my-trips-title">My trips</h2>
-        <form className="panel dashboard-filters" action="/dashboard">
+        <form className="dashboard-filters" action="/dashboard">
           <label className="field">
             Search trips
             <input type="search" name="q" defaultValue={q} maxLength={100} />
@@ -287,7 +269,7 @@ export default async function Page({
             <p>
               {trips.length
                 ? "No trips match the current filters."
-                : "Your first trip starts with a destination and dates."}
+                : "You don’t have any trips yet."}
             </p>
             <Link
               className="text-link"

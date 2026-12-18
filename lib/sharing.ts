@@ -14,6 +14,8 @@ export async function manageShare(
   form: FormData,
 ): Promise<ShareResult> {
   const user = await requireUser();
+  if (!z.string().min(1).max(80).safeParse(tripId).success)
+    return { message: "Trip unavailable." };
   if (!allow("share:" + user.id, 12))
     return { message: "Too many link changes. Try again shortly." };
   const trip = await db.trip.findFirst({
@@ -49,8 +51,8 @@ export async function manageShare(
     createdAt: new Date(),
   };
   await db.tripShare.upsert({
-    where: { tripId },
-    create: { tripId, ...settings },
+    where: { tripId, trip: { userId: user.id } },
+    create: { trip: { connect: { id: tripId, userId: user.id } }, ...settings },
     update: settings,
   });
   revalidatePath(`/trips/${tripId}`);

@@ -1,4 +1,4 @@
-import { dates, itinerary, type Place } from "./planning";
+import { itinerary, type Place } from "./planning";
 import {
   distanceKm,
   hasPoint,
@@ -9,7 +9,7 @@ import {
 import { currencyScale } from "./money";
 
 export const paces = ["Relaxed", "Balanced", "Intensive"] as const;
-export const periodMinute: Record<string, number> = {
+const periodMinute: Record<string, number> = {
   Morning: 540,
   Afternoon: 840,
   Evening: 1110,
@@ -113,8 +113,7 @@ export function buildSchedule(
       period: timeOfDay(startMinute),
       transportation: trip.transportation,
       notes: "",
-      description:
-        "General planning suggestion. Confirm local details before setting out.",
+      description: "",
       latitude: null,
       longitude: null,
       origin: "generated",
@@ -170,8 +169,8 @@ export function buildSchedule(
           sourceUrl: place.sourceUrl ?? null,
           description:
             rain && !indoors.has(place.category)
-              ? "Rain is possible on this date. Consider an indoor alternative and check access before visiting."
-              : "Named place from OpenStreetMap. Check opening hours, admissions and access with the venue.",
+              ? "Rain is possible. Consider an indoor alternative."
+              : "",
         });
         return minute + duration;
       }
@@ -199,7 +198,7 @@ export function buildSchedule(
       activities: choices.map((item, position) => ({ ...item, position })),
     };
   });
-  return { days, packing: [...packing], hasPlaces: places.length > 0 };
+  return { days, packing: [...packing] };
 }
 
 type Timing = {
@@ -265,5 +264,3 @@ export function calendarDate(timeZone: string, now = new Date()) {
     .map((type) => parts.find((part) => part.type === type)?.value)
     .join("-");
 }
-export const inclusiveDuration = (start: string, end: string) =>
-  dates(start, end).length;

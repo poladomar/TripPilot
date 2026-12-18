@@ -4,7 +4,7 @@ import { buildSchedule, type ForecastDay } from "./schedule";
 import type { Place } from "./planning";
 import type { Point } from "./routing";
 
-export function forecastDays(
+function forecastDays(
   forecast: Awaited<ReturnType<typeof weather>>,
 ): ForecastDay[] {
   return forecast.daily.time.map((date, index) => ({

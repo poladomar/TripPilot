@@ -50,8 +50,9 @@ export async function roadRoute(
     Driving: process.env.OSRM_DRIVING_URL,
   }[mode];
   if (!configured || points.length < 2 || points.length > 25) return null;
-  const base = new URL(configured);
+  const base = URL.parse(configured);
   if (
+    !base ||
     !["http:", "https:"].includes(base.protocol) ||
     base.username ||
     base.password ||
@@ -79,7 +80,7 @@ export async function roadRoute(
       `route:${mode}:${base.origin}:${base.pathname}:${coords}`,
       url,
       schema,
-      3600000,
+      { ttl: 3_600_000 },
     );
     const route = data.routes[0];
     if (route.legs.length !== points.length - 1) return null;

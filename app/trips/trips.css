@@ -30,8 +30,6 @@
 }
 .panel.planner-card {
   padding: clamp(16px, 3vw, 32px);
-  border-radius: 20px;
-  box-shadow: var(--shadow);
 }
 .planner-progress {
   display: grid;
@@ -138,13 +136,9 @@
   border-radius: 11px;
   background: var(--surface);
   text-align: left;
-  transition:
-    border-color 150ms,
-    box-shadow 150ms;
 }
 .planner-destination:hover {
   border-color: var(--accent);
-  box-shadow: var(--shadow);
 }
 .planner-destination-photo,
 .planner-cover,

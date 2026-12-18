@@ -158,6 +158,7 @@ function ActivityFields({
   );
 }
 export function Itinerary({
+  destination,
   days,
   currency,
   action,
@@ -165,6 +166,7 @@ export function Itinerary({
   revision,
   canUndo,
 }: {
+  destination: string;
   days: (ItineraryDay & { activities: Activity[] })[];
   currency: string;
   action: Action;
@@ -180,8 +182,7 @@ export function Itinerary({
             <Route size={22} aria-hidden="true" /> Day-by-day itinerary
           </h2>
           <p>
-            {days.length} {days.length === 1 ? "day" : "days"} of suggested
-            activities
+            Check hours and entry fees before visiting
             <span className="activity-photo-note"> · Illustrative photos</span>
           </p>
         </div>
@@ -189,7 +190,7 @@ export function Itinerary({
           action={action}
           operation="regenerate"
           label="Regenerate itinerary"
-          confirm="Replace generated activities for the whole trip? Locked and manually entered activities and day notes will be kept."
+          confirm="Replace suggested activities? Your own activities, locked stops and day notes will stay."
         />
       </div>
       <details className="itinerary-options">
@@ -203,8 +204,7 @@ export function Itinerary({
           <input type="hidden" name="operation" value="regenerate" />
           <input type="hidden" name="replaceManual" value="on" />
           <p>
-            By default, only generated activities are replaced. Locked
-            activities and day notes are kept.
+            Locked activities and day notes stay when you regenerate.
           </p>
         </Form>
       </details>
@@ -278,14 +278,13 @@ export function Itinerary({
                         </div>
                         <ActivityPhoto title={item.title} />
                       </div>
-                      {item.plannedFor && (
+                      {item.plannedFor && item.plannedFor !== destination && (
                         <p className="activity-source">
-                          Planned for {item.plannedFor} ·{" "}
-                          {item.sourceName ??
-                            (item.origin === "manual"
-                              ? "Manually edited"
-                              : "Planning suggestion")}
+                          Planned for {item.plannedFor}
                         </p>
+                      )}
+                      {item.origin === "generated" && !item.sourceName && (
+                        <p className="activity-source">Suggested activity</p>
                       )}
                       {item.description && <p>{item.description}</p>}
                       {item.sourceUrl && (
@@ -297,6 +296,9 @@ export function Itinerary({
                         >
                           {item.sourceName ?? "Place information"}
                         </a>
+                      )}
+                      {!item.sourceUrl && item.sourceName && (
+                        <p className="activity-source">{item.sourceName}</p>
                       )}
                       {item.notes && (
                         <p className="activity-notes">{item.notes}</p>

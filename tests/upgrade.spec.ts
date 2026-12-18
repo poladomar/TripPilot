@@ -26,7 +26,7 @@ async function register(page: Page) {
 }
 
 async function prepareTrip(page: Page, destination: string) {
-  await page.getByRole("link", { name: "New trip", exact: true }).click();
+  await page.getByRole("link", { name: "Create trip", exact: true }).click();
   const search = page.getByRole("combobox", { name: "Find a city" });
   await search.fill(destination);
   await page
@@ -99,6 +99,24 @@ test("plan provenance, locked regeneration, editing review, exports and revocabl
   await expect(
     fixture.getByRole("button", { name: "Unlock activity" }),
   ).toBeVisible();
+  if (test.info().project.name === "desktop") {
+    const garden = page.getByRole("button", { name: "Drag Fixture garden" });
+    const lunch = page.getByRole("article").filter({
+      has: page.getByRole("heading", { name: "Lunch break", exact: true }),
+    });
+    await garden.scrollIntoViewIfNeeded();
+    const grip = await garden.boundingBox();
+    const target = await lunch.boundingBox();
+    expect(grip).not.toBeNull();
+    expect(target).not.toBeNull();
+    await page.mouse.move(grip!.x + grip!.width / 2, grip!.y + grip!.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(target!.x + target!.width / 2, target!.y + target!.height / 2, { steps: 12 });
+    await page.mouse.up();
+    await expect(page.getByText("Activity order saved.", { exact: true })).toBeVisible();
+    const day = page.locator(".itinerary-day").first();
+    await expect(day.getByRole("heading", { level: 3 }).nth(1)).toHaveText("Fixture garden");
+  }
   await fixture.getByRole("button", { name: "Show on map" }).click();
   const map = page.locator("#trip-map");
   await expect(map.getByText(/Approximate straight-line distance/)).toBeVisible();
@@ -241,6 +259,21 @@ test("expired sessions redirect and the public layout fits the requested widths"
   await page.goto("/dashboard");
   await expect(page).toHaveURL(/\/login/);
   if (info.project.name !== "desktop") return;
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto("/");
+  const theme = page.getByRole("button", { name: "Toggle color theme" });
+  await theme.click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await accessibility(page);
+  await theme.click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  for (const name of ["Cultural", "Adventure", "Relaxation"]) {
+    const href = await page.getByRole("link", { name, exact: true }).getAttribute("href");
+    expect(href).toBe(`/destinations?style=${name}`);
+    expect((await page.request.get(href!)).ok()).toBe(true);
+  }
   for (const width of [320, 375, 390, 430, 768, 1024, 1280, 1440, 1920]) {
     await page.setViewportSize({ width, height: 900 });
     for (const path of ["/", "/destinations", "/register"]) {

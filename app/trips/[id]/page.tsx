@@ -191,6 +191,7 @@ export default async function Page({
       </nav>
       <div className="trip-workspace-grid">
         <Itinerary
+          destination={trip.destination}
           days={trip.days}
           currency={trip.currency}
           action={action}

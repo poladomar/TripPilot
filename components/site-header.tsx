@@ -44,7 +44,7 @@ export async function SiteHeader() {
                 Log in
               </Link>
               <Link className="button primary small" href="/register">
-                Get started
+                Sign up
               </Link>
             </>
           )}

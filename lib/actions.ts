@@ -7,8 +7,11 @@ import { db } from "./db";
 import catalog from "./catalog.json";
 import {
   currentSession,
+  digest,
   endSession,
+  fallbackPasswordHash,
   hashPassword,
+  passwordNeedsUpgrade,
   requireUser,
   startSession,
   verifyPassword,
@@ -38,6 +41,7 @@ const failure = (message: string): Result => ({ message });
 const success = (message: string): Result => ({ message, ok: true });
 const values = (form: FormData) => Object.fromEntries(form);
 const text = (max: number) => z.string().trim().min(1).max(max);
+const idField = z.string().min(1).max(80);
 const notes = z.string().trim().max(2000);
 const amount = z.coerce.number().finite().min(0).max(10000000);
 const password = z.string().min(10).max(128);
@@ -52,6 +56,8 @@ async function authLimit() {
   );
 }
 export async function register(_: Result, form: FormData): Promise<Result> {
+  if (!(await authLimit()))
+    return failure("Too many attempts. Try again shortly.");
   const input = z
     .object({ name: text(80), email, password })
     .safeParse(values(form));
@@ -59,8 +65,6 @@ export async function register(_: Result, form: FormData): Promise<Result> {
     return failure(
       "Enter a name, valid email and a password of 10–128 characters.",
     );
-  if (!(await authLimit()))
-    return failure("Too many attempts. Try again shortly.");
   const { name, email: address, password: secret } = input.data;
   const user = await db.user
     .create({
@@ -74,22 +78,29 @@ export async function register(_: Result, form: FormData): Promise<Result> {
     .catch(() => null);
   if (!user)
     return failure("Registration could not be completed with this email.");
-  await startSession(user.id);
+  if (!(await startSession(user.id, user.password)))
+    return failure("Log in to finish opening your account.");
   redirect("/dashboard");
 }
 export async function login(_: Result, form: FormData): Promise<Result> {
   const input = z
     .object({ email, password: z.string().min(1).max(128) })
     .safeParse(values(form));
-  if (!input.success || !(await authLimit()))
+  if (!(await authLimit()) || !input.success)
+    return failure("Check your credentials or try again shortly.");
+  if (!allow("auth:login:" + digest(input.data.email), 10))
     return failure("Check your credentials or try again shortly.");
   const user = await db.user.findUnique({ where: { email: input.data.email } });
   const valid = await verifyPassword(
     input.data.password,
-    user?.password ?? "00000000000000000000000000000000:" + "0".repeat(128),
+    user?.password ?? fallbackPasswordHash,
   );
   if (!user || !valid) return failure("Email or password is incorrect.");
-  await startSession(user.id);
+  const upgradedHash = passwordNeedsUpgrade(user.password)
+    ? await hashPassword(input.data.password)
+    : undefined;
+  if (!(await startSession(user.id, user.password, upgradedHash)))
+    return failure("Email or password is incorrect.");
   redirect("/dashboard");
 }
 export async function logout() {
@@ -102,6 +113,8 @@ export async function revokeSession(
 ): Promise<Result> {
   const session = await currentSession();
   if (!session) return failure("Your session has expired. Log in again.");
+  if (!allow("sessions:" + session.userId, 20))
+    return failure("Too many session changes. Try again shortly.");
   const id = z.string().min(1).max(80).safeParse(form.get("sessionId"));
   if (!id.success) return failure("Choose a session to revoke.");
   if (id.data === "all") {
@@ -174,24 +187,38 @@ export async function account(_: Result, form: FormData): Promise<Result> {
     .safeParse(values(form));
   if (!input.success || !(await allow("account:" + user.id, 8)))
     return failure("Check your input or try again shortly.");
-  const record = await db.user.findUniqueOrThrow({ where: { id: user.id } });
-  if (!(await verifyPassword(input.data.current, record.password)))
+  const record = await db.user.findUnique({
+    where: { id: user.id },
+    select: { password: true },
+  });
+  if (!record || !(await verifyPassword(input.data.current, record.password)))
     return failure("Current password is incorrect.");
+  const verified = { id: user.id, password: record.password };
   if (input.data.operation === "delete") {
     if (input.data.confirm !== "DELETE")
       return failure("Type DELETE to confirm.");
-    await db.user.delete({ where: { id: user.id } });
+    const removed = await db.user.deleteMany({ where: verified });
+    if (!removed.count) return failure("Current password is incorrect.");
     await endSession();
     redirect("/");
   }
   const next = password.safeParse(input.data.password);
   if (!next.success) return failure("Use a password of 10–128 characters.");
   const hashed = await hashPassword(next.data);
-  await db.$transaction([
-    db.user.update({ where: { id: user.id }, data: { password: hashed } }),
-    db.session.deleteMany({ where: { userId: user.id } }),
-  ]);
-  await startSession(user.id);
+  const changed = await db.$transaction(async (tx) => {
+    const updated = await tx.user.updateMany({
+      where: verified,
+      data: { password: hashed },
+    });
+    if (!updated.count) return false;
+    await tx.session.deleteMany({ where: { userId: user.id } });
+    return true;
+  });
+  if (!changed) return failure("Current password is incorrect.");
+  if (!(await startSession(user.id, hashed))) {
+    await endSession();
+    redirect("/login");
+  }
   return success("Password changed.");
 }
 const date = z.iso.date();
@@ -214,6 +241,8 @@ export async function saveTrip(
   form: FormData,
 ): Promise<Result> {
   const user = await requireUser();
+  if (id !== null && !idField.safeParse(id).success)
+    return failure("Trip unavailable.");
   if (!allow("trip-planning:" + user.id, 12))
     return failure("Too many trip saves. Try again shortly.");
   const existing = id
@@ -487,7 +516,6 @@ export async function favorite(destinationId: string) {
   revalidatePath("/dashboard");
   revalidatePath("/destinations/" + destinationId);
 }
-const idField = z.string().min(1).max(80);
 const expense = z.object({
   title: text(120),
   category: z.enum(expenseCategories),
@@ -583,12 +611,14 @@ export async function mutateTrip(
   form: FormData,
 ): Promise<Result> {
   const user = await requireUser();
-  const trip = await db.trip.findFirst({
-    where: { id: tripId, userId: user.id },
-  });
-  if (!trip) return failure("Trip unavailable.");
+  if (!idField.safeParse(tripId).success) return failure("Trip unavailable.");
   if (!allow("trip:" + user.id, 100))
     return failure("Too many changes. Try again shortly.");
+  const ownerTrip = { id: tripId, userId: user.id };
+  const trip = await db.trip.findFirst({
+    where: ownerTrip,
+  });
+  if (!trip) return failure("Trip unavailable.");
   const input = mutation.safeParse(values(form));
   if (!input.success) return failure("Check the fields and try again.");
   const data = input.data;
@@ -611,7 +641,8 @@ export async function mutateTrip(
       "Allocation percentages must be whole numbers that add up to 100.",
     );
   if (data.operation === "deleteTrip") {
-    await db.trip.delete({ where: { id: trip.id } });
+    const removed = await db.trip.deleteMany({ where: ownerTrip });
+    if (!removed.count) return failure("Trip unavailable.");
     revalidatePath("/dashboard");
     redirect("/dashboard");
   }
@@ -669,6 +700,7 @@ export async function mutateTrip(
       const previous = data.id
         ? await db.expense.findFirst({ where: { id: data.id, tripId } })
         : null;
+      if (data.id && !previous) return failure("Expense unavailable.");
       if (
         previous &&
         originalAmount === previous.originalAmount &&
@@ -710,6 +742,11 @@ export async function mutateTrip(
   try {
     const changed = await db.$transaction(
       async (tx) => {
+        const owned = await tx.trip.findUnique({
+          where: ownerTrip,
+          select: { id: true },
+        });
+        if (!owned) return false;
         if (data.operation === "setBudget") {
           await changeRevision(tx, trip);
           await tx.trip.update({
@@ -795,7 +832,6 @@ export async function mutateTrip(
         }
         if (data.operation === "expense" && expenseConversion) {
           if (!expenseConversion.amount) return false;
-          await changeRevision(tx, trip);
           const fields = {
             title: data.title,
             category: data.category,
@@ -804,14 +840,17 @@ export async function mutateTrip(
             notes: data.notes,
             actual: data.kind === "Actual",
           };
-          return data.id
-            ? (
-                await tx.expense.updateMany({
-                  where: { id: data.id, tripId },
-                  data: fields,
-                })
-              ).count > 0
-            : !!(await tx.expense.create({ data: { ...fields, tripId } }));
+          if (data.id) {
+            const updated = await tx.expense.updateMany({
+              where: { id: data.id, tripId },
+              data: fields,
+            });
+            if (!updated.count) return false;
+          } else {
+            await tx.expense.create({ data: { ...fields, tripId } });
+          }
+          await changeRevision(tx, trip);
+          return true;
         }
         if (data.operation === "item") {
           const fields = { title: data.title, category: data.category };
@@ -891,23 +930,20 @@ export async function mutateTrip(
             : !!(await tx.activity.create({ data: fields }));
         }
         if (data.operation === "dayNotes") {
+          const updated = await tx.itineraryDay.updateMany({
+            where: { id: data.id, tripId },
+            data: { notes: data.notes },
+          });
+          if (!updated.count) return false;
           await changeRevision(tx, trip);
-          return (
-            (
-              await tx.itineraryDay.updateMany({
-                where: { id: data.id, tripId },
-                data: { notes: data.notes },
-              })
-            ).count > 0
-          );
+          return true;
         }
         if (!("id" in data)) return false;
         if (data.operation === "deleteExpense") {
+          const removed = await tx.expense.deleteMany({ where: { id: data.id, tripId } });
+          if (!removed.count) return false;
           await changeRevision(tx, trip);
-          return (
-            (await tx.expense.deleteMany({ where: { id: data.id, tripId } }))
-              .count > 0
-          );
+          return true;
         }
         if (data.operation === "deletePlace")
           return (

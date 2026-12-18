@@ -4,6 +4,9 @@ import { currencies, type Place } from "./planning";
 import { allow } from "./limits";
 import { cityQuery, matchCities } from "./city-search";
 const pending = new Map<string, Promise<unknown>>();
+const attractionCachePrefix = "attractions:v2:";
+const attractionGrace = 2 * 86_400_000;
+const maxResponseBytes = 1_000_000;
 let lastPrune = 0;
 async function fetchValidated<T>(url: URL, schema: z.ZodType<T>) {
   if (process.env.TRIPPILOT_DISABLE_UPSTREAM === "1")
@@ -17,15 +20,22 @@ async function fetchValidated<T>(url: URL, schema: z.ZodType<T>) {
   )
     throw new Error("Provider request limit reached");
   const response = await fetch(url, {
-    signal: AbortSignal.timeout(overpass ? 12000 : 7000),
+    signal: AbortSignal.timeout(overpass ? 6500 : 7000),
     redirect: "error",
     cache: "no-store",
     headers: {
       Accept: "application/json",
-      "User-Agent": "TripPilot/1.0 (coursework travel planner)",
+      "User-Agent": "TripPilot/1.0 (travel planner)",
     },
   });
-  if (!response.ok) throw new Error("Provider unavailable");
+  if (
+    !response.ok ||
+    response.headers.get("content-type")?.startsWith("text/html") ||
+    Number(response.headers.get("content-length")) > maxResponseBytes
+  ) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error("Provider unavailable");
+  }
   const reader = response.body?.getReader();
   if (!reader) throw new Error("Provider returned no data");
   const decoder = new TextDecoder();
@@ -38,7 +48,7 @@ async function fetchValidated<T>(url: URL, schema: z.ZodType<T>) {
       chunk = await reader.read()
     ) {
       bytes += chunk.value.byteLength;
-      if (bytes > 1_000_000) throw new Error("Provider response was too large");
+      if (bytes > maxResponseBytes) throw new Error("Provider response was too large");
       body += decoder.decode(chunk.value, { stream: true });
     }
     return schema.parse(JSON.parse(body + decoder.decode()));
@@ -50,43 +60,53 @@ export async function cached<T>(
   key: string,
   url: URL,
   schema: z.ZodType<T>,
-  ttl: number,
-  fallback?: URL,
+  { ttl, fallback, staleFor = 0 }: { ttl: number; fallback?: URL; staleFor?: number },
 ) {
-  const item = await db.apiCache.findUnique({ where: { key } });
-  if (item && item.expiresAt.getTime() > Date.now()) {
+  const item = await db.apiCache.findUnique({ where: { key } }).catch(() => null);
+  const now = Date.now();
+  let saved: T | undefined;
+  if (item && item.expiresAt.getTime() + staleFor > now) {
     try {
-      return schema.parse(JSON.parse(item.value));
+      saved = schema.parse(JSON.parse(item.value));
     } catch {
       /* Refresh an incompatible cache entry. */
     }
+    if (saved !== undefined && item.expiresAt.getTime() > now) return saved;
   }
   const previous = pending.get(key);
   if (previous) return previous as Promise<T>;
-  if (pending.size >= 100) throw new Error("Travel data is busy");
+  if (pending.size >= 100) {
+    if (saved !== undefined) return saved;
+    throw new Error("Travel data is busy");
+  }
   const request = (async () => {
-    const value = await fetchValidated(url, schema).catch((error: unknown) => {
-      if (fallback) return fetchValidated(fallback, schema);
+    let value: T;
+    try {
+      value = await fetchValidated(url, schema).catch((error: unknown) => {
+        if (fallback) return fetchValidated(fallback, schema);
+        throw error;
+      });
+    } catch (error) {
+      if (saved !== undefined) return saved;
       throw error;
-    });
+    }
     if (Date.now() - lastPrune > 60 * 60 * 1000) {
       lastPrune = Date.now();
       await db.apiCache
-        .deleteMany({ where: { expiresAt: { lt: new Date() } } })
+        .deleteMany({
+          where: {
+            expiresAt: { lt: new Date(lastPrune) },
+            OR: [
+              { NOT: { key: { startsWith: attractionCachePrefix } } },
+              { expiresAt: { lt: new Date(lastPrune - attractionGrace) } },
+            ],
+          },
+        })
         .catch(() => undefined);
     }
-    await db.apiCache.upsert({
-      where: { key },
-      create: {
-        key,
-        value: JSON.stringify(value),
-        expiresAt: new Date(Date.now() + ttl),
-      },
-      update: {
-        value: JSON.stringify(value),
-        expiresAt: new Date(Date.now() + ttl),
-      },
-    });
+    const stored = { value: JSON.stringify(value), expiresAt: new Date(Date.now() + ttl) };
+    await db.apiCache.upsert({ where: { key }, create: { key, ...stored }, update: stored })
+      .catch(() => undefined);
     return value;
   })();
   pending.set(key, request);
@@ -135,7 +155,7 @@ export async function searchPlaces(query: string) {
         .max(100)
         .optional(),
     }),
-    86400000,
+    { ttl: 86_400_000 },
   );
   return matchCities(
     query,
@@ -145,6 +165,15 @@ export async function searchPlaces(query: string) {
   );
 }
 const numberOrNull = z.number().nullable();
+const localTime = z.iso.datetime({ local: true, precision: -1 });
+const timeZone = z.string().max(80).refine((value) => {
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+});
 const dailyWeather = z
   .object({
     time: z.array(z.iso.date()).max(16),
@@ -153,16 +182,16 @@ const dailyWeather = z
     precipitation_probability_max: z.array(numberOrNull),
     wind_speed_10m_max: z.array(numberOrNull),
     weather_code: z.array(numberOrNull),
-    sunrise: z.array(z.string().max(24).nullable()),
-    sunset: z.array(z.string().max(24).nullable()),
+    sunrise: z.array(localTime.nullable()),
+    sunset: z.array(localTime.nullable()),
   })
   .refine((data) =>
     Object.values(data).every((values) => values.length === data.time.length),
   );
 const weatherSchema = z.object({
-  timezone: z.string().max(80),
+  timezone: timeZone,
   current: z.object({
-    time: z.string().max(24),
+    time: localTime,
     temperature_2m: numberOrNull,
     weather_code: numberOrNull,
     wind_speed_10m: numberOrNull,
@@ -185,7 +214,7 @@ export async function weather(lat: number, lon: number) {
     "weather:v2:" + locationKey(lat, lon),
     url,
     weatherSchema,
-    1800000,
+    { ttl: 1_800_000 },
   );
 }
 export async function attractions(lat: number, lon: number): Promise<Place[]> {
@@ -219,14 +248,13 @@ export async function attractions(lat: number, lon: number): Promise<Place[]> {
     }),
   });
   const data = await cached(
-    "attractions:v2:" + locationKey(lat, lon),
+    attractionCachePrefix + locationKey(lat, lon),
     url,
     z.object({
       elements: z.array(z.unknown()).max(100),
       remark: z.never().optional(),
     }),
-    86400000,
-    fallback,
+    { ttl: 86_400_000, fallback, staleFor: attractionGrace },
   );
   return data.elements
     .flatMap((entry) => {
@@ -275,7 +303,7 @@ export async function exchange(from: string, to: string) {
       date: z.string(),
       rates: z.record(z.string(), z.number().positive()),
     }),
-    21600000,
+    { ttl: 21_600_000 },
   );
   if (!data.rates[target]) throw new Error("Rate missing");
   return { rate: data.rates[target], date: data.date };

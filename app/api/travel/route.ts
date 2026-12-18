@@ -29,19 +29,19 @@ export async function GET(request: NextRequest) {
       { error: "Check the request parameters." },
       { status: 400 },
     );
-  const user = await currentUser();
-  const limit = rateLimit(
-    user
-      ? "travel:user:" + user.id
-      : "travel:guest:" + clientKey(request.headers),
-    user ? 90 : 50,
-  );
-  if (!limit.allowed)
-    return NextResponse.json(
-      { error: "Too many requests. Try again shortly." },
-      { status: 429, headers: { "Retry-After": String(limit.retryAfter) } },
-    );
   try {
+    const user = await currentUser();
+    const limit = rateLimit(
+      user
+        ? "travel:user:" + user.id
+        : "travel:guest:" + clientKey(request.headers),
+      user ? 90 : 50,
+    );
+    if (!limit.allowed)
+      return NextResponse.json(
+        { error: "Too many requests. Try again shortly." },
+        { status: 429, headers: { "Retry-After": String(limit.retryAfter) } },
+      );
     const data = query.data;
     if (data.type === "search")
       return NextResponse.json(await searchPlaces(data.q));

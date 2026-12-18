@@ -1,11 +1,10 @@
 "use client";
 import { Moon, Sun } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 export function Theme() {
-  const [theme, setTheme] = useState("system");
   useEffect(() => {
     const stored = localStorage.getItem("trippilot-theme");
-    if (stored) {
+    if (stored === "light" || stored === "dark") {
       document.documentElement.dataset.theme = stored;
     }
   }, []);
@@ -16,16 +15,16 @@ export function Theme() {
     const next = current === "dark" ? "light" : "dark";
     document.documentElement.dataset.theme = next;
     localStorage.setItem("trippilot-theme", next);
-    setTheme(next);
   }
   return (
     <button
       type="button"
-      className="icon-button"
+      className="icon-button theme-toggle"
       onClick={toggle}
       aria-label="Toggle color theme"
     >
-      {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+      <Sun className="theme-sun" size={18} aria-hidden="true" />
+      <Moon className="theme-moon" size={18} aria-hidden="true" />
     </button>
   );
 }

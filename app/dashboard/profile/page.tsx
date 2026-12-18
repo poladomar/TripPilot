@@ -49,7 +49,7 @@ export default async function Page() {
               />
             </Field>
             <p id="zone-example">
-              Use an IANA name such as Europe/Riga or America/New_York.
+              Enter a time zone such as Europe/Riga or America/New_York.
             </p>
           </Form>
         </section>
