@@ -11,4 +11,3 @@
 | Preparation | Suggested packing tasks, custom entries and completion progress |
 | Quality | Mobile layout, dark theme, keyboard focus, metadata, unit tests and desktop/mobile browser tests |
 
-The project specification is [AGENTS.md](../AGENTS.md). AI integration is optional and is outside this implementation.
