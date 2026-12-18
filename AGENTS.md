@@ -520,27 +520,8 @@ Additionally, create a docs folder containing:
 - API.md
 - SECURITY.md
 - TESTING.md
-- COURSEWORK.md
 
 Include Mermaid diagrams for system architecture and database relationships.
-
-COURSEWORK.md should provide material for a university report of no more than 2,750 words, including:
-
-- Introduction
-- Domain analysis
-- Functional requirements
-- Non-functional requirements
-- System architecture
-- Technology selection and justification
-- Session management
-- External API integration
-- Database implementation
-- Responsive design
-- UI/UX and accessibility
-- SEO and rendering
-- Security
-- Testing
-- Conclusion
 
 Document actual implementation decisions and results. Do not fabricate test results, references or completed features.
 
