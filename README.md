@@ -56,7 +56,7 @@ npx.cmd playwright install chromium
 npm.cmd run test:e2e
 ```
 
-Playwright tests the production build and uses its own SQLite database. See [testing notes](docs/TESTING.md) and the [coursework report](docs/COURSEWORK.md).
+Playwright tests the production build and uses its own SQLite database. See [testing notes](docs/TESTING.md).
 
 ## Known limitations
 
