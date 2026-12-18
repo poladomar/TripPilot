@@ -48,7 +48,7 @@ test("registration, trip and expense lifecycle, ownership, persistent session an
   await page.goto("/dashboard");
   await expect(page).toHaveURL(/\/login/);
   const email = await register(page, "Coursework traveler");
-  await page.getByRole("link", { name: "New trip" }).click();
+  await page.getByRole("link", { name: "Create trip", exact: true }).click();
   await page.getByRole("button", { name: "Lisbon", exact: true }).click();
   await page.getByLabel("Departure location").fill("Riga Airport");
   await wizard(page);
@@ -81,7 +81,7 @@ test("registration, trip and expense lifecycle, ownership, persistent session an
   await expect(
     activity.getByRole("button", { name: "Mark incomplete" }),
   ).toBeVisible();
-  const notes = page.getByLabel("Personal notes");
+  const notes = page.getByRole("textbox", { name: "Personal notes", exact: true });
   await notes.fill("Bring a sketchbook");
   await notes.press("Tab");
   await page.getByRole("heading", { name: "Day-by-day itinerary" }).click();
@@ -107,14 +107,31 @@ test("registration, trip and expense lifecycle, ownership, persistent session an
   await expect(page.getByText(/1 of \d+ items completed/)).toBeVisible();
   await page.reload();
   await expect(page.getByText("Lunch", { exact: true })).toBeVisible();
-  await expect(page.getByLabel("Personal notes")).toHaveValue(
+  await expect(page.getByRole("textbox", { name: "Personal notes", exact: true })).toHaveValue(
     "Bring a sketchbook",
   );
+  const day = await page.locator("#itinerary time").first().getAttribute("datetime");
+  const privateAddress = new URL(privateUrl);
+  const tripApi = privateAddress.origin + "/api" + privateAddress.pathname;
+  const privateEndpoints = [
+    `${privateUrl}/export?format=csv`,
+    `${tripApi}/conversion?to=EUR`,
+    `${tripApi}/route?date=${day}&mode=Walking`,
+  ];
+  for (const endpoint of privateEndpoints) {
+    const response = await page.request.get(endpoint);
+    expect(response.status()).toBe(200);
+    expect(response.headers()["cache-control"]).toContain("no-store");
+  }
   const other = await browser.newContext({
     baseURL: new URL(privateUrl).origin,
   });
   const stranger = await other.newPage();
+  for (const endpoint of privateEndpoints)
+    expect((await stranger.request.get(endpoint)).status()).toBe(401);
   await register(stranger, "Separate traveler");
+  for (const endpoint of privateEndpoints)
+    expect((await stranger.request.get(endpoint)).status()).toBe(404);
   await stranger.goto(privateUrl);
   await expect(
     stranger.getByRole("heading", { name: "Page unavailable" }),
@@ -136,6 +153,7 @@ test("registration, trip and expense lifecycle, ownership, persistent session an
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Delete trip", exact: true }).click();
   await expect(page).toHaveURL(/\/dashboard/);
+  await page.getByRole("button", { name: /Account menu for/ }).click();
   await page.getByRole("button", { name: "Log out" }).click();
   await expect(page).toHaveURL("/");
   await page.goto("/dashboard");
@@ -163,6 +181,11 @@ test("public and sign-up pages fit the viewport and pass automated accessibility
   page,
   request,
 }) => {
+  const response = await request.get("/");
+  expect(response.headers()["x-content-type-options"]).toBe("nosniff");
+  expect(response.headers()["x-frame-options"]).toBe("DENY");
+  expect(response.headers()["content-security-policy"]).toContain("form-action 'self'");
+  expect(response.headers()["content-security-policy"]).toContain("object-src 'none'");
   for (const path of ["/", "/register"]) {
     await page.goto(path);
     await expectAccessibleLayout(page);
@@ -240,7 +263,7 @@ test("city suggestions use strict prefixes and support keyboard selection and of
   await explorer.fill("Ríg");
   await expect(suggestions.getByRole("option", { name: /Riga/ })).toBeVisible();
   await expect(
-    page.getByText("Showing cities from the offline index."),
+    page.getByText("Live search is unavailable. Showing saved suggestions."),
   ).toBeVisible();
   await suggestions.getByRole("option", { name: /Riga/ }).click();
   await expect(explorer).toHaveValue("Riga, Latvia");
@@ -249,12 +272,10 @@ test("city suggestions use strict prefixes and support keyboard selection and of
   await expect(
     page.getByRole("heading", { name: "Cities by country" }),
   ).toBeVisible();
-  await expect(
-    page
-      .getByRole("listitem")
-      .filter({ has: page.getByText("Riga", { exact: true }) })
-      .getByRole("link", { name: "Plan a trip" }),
-  ).toHaveAttribute("href", /destination=Riga/);
+  await page.getByRole("link", { name: /^Riga, Latvia/ }).click();
+  await expect(page).toHaveURL("/destinations/riga");
+  await expect(page.getByRole("heading", { level: 1, name: /^Riga/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Plan a trip", exact: true })).toHaveAttribute("href", /destination=Riga/);
 });
 
 test("the wizard keeps city selection and dates in sync and previews the saved plan", async ({
@@ -264,7 +285,7 @@ test("the wizard keeps city selection and dates in sync and previews the saved p
     route.fulfill({ status: 503, json: { error: "Provider unavailable" } }),
   );
   await register(page, "Date tester");
-  await page.getByRole("link", { name: "New trip" }).click();
+  await page.getByRole("link", { name: "Create trip", exact: true }).click();
   const city = page.getByRole("combobox", { name: "Find a city" });
   const departure = page.getByRole("combobox", { name: "Departure location" });
   const continueButton = page.getByRole("button", { name: "Continue" });
@@ -307,8 +328,8 @@ test("the wizard keeps city selection and dates in sync and previews the saved p
   await riga.click();
   await continueButton.click();
 
-  const start = page.getByLabel("Start date");
-  const end = page.getByLabel("End date");
+  const start = page.getByLabel("Start date", { exact: true }).filter({ visible: true });
+  const end = page.getByLabel("End date", { exact: true }).filter({ visible: true });
   await start.fill("2028-02-28");
   await expect(end).toHaveValue("2028-02-28");
   await expect(end).toHaveAttribute("min", "2028-02-28");
@@ -406,13 +427,14 @@ test("the wizard keeps city selection and dates in sync and previews the saved p
   ).toBeVisible();
   await expectAccessibleLayout(page);
 
-  const notes = page.getByLabel("Personal notes").first();
+  const notes = page.getByRole("textbox", { name: "Personal notes", exact: true }).first();
   await notes.fill("Keep the sketchbook on day one.");
   await page.getByRole("button", { name: "Save day notes" }).first().click();
   await expect(
     notes.locator("xpath=ancestor::form").getByRole("status"),
   ).toHaveText("Saved.");
   await page.getByRole("link", { name: "Edit trip" }).click();
+  await expect(page.getByRole("heading", { name: "Edit trip", exact: true })).toBeVisible();
   await continueButton.click();
   await end.fill("2028-03-02");
   await continueButton.click();
@@ -427,8 +449,9 @@ test("profile changes, password rotation and account deletion", async ({
   page,
 }) => {
   await register(page, "Profile traveler");
-  await page.getByRole("link", { name: "Profile", exact: true }).click();
-  await page.getByLabel("Name", { exact: true }).fill("Updated traveler");
+  await page.getByRole("button", { name: /Account menu for/ }).click();
+  await page.getByRole("link", { name: "Profile settings" }).click();
+  await page.getByRole("textbox", { name: "Name", exact: true }).fill("Updated traveler");
   await page.getByLabel("Preferred currency").selectOption("USD");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByRole("status")).toHaveText("Profile saved.");

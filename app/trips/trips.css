@@ -30,8 +30,6 @@
 }
 .panel.planner-card {
   padding: clamp(16px, 3vw, 32px);
-  border-radius: 20px;
-  box-shadow: var(--shadow);
 }
 .planner-progress {
   display: grid;
@@ -138,13 +136,9 @@
   border-radius: 11px;
   background: var(--surface);
   text-align: left;
-  transition:
-    border-color 150ms,
-    box-shadow 150ms;
 }
 .planner-destination:hover {
   border-color: var(--accent);
-  box-shadow: var(--shadow);
 }
 .planner-destination-photo,
 .planner-cover,
@@ -634,9 +628,46 @@
   padding: 14px;
 }
 .itinerary-activity {
+  position: relative;
   display: grid;
   grid-template-columns: 35px minmax(0, 1fr);
   gap: 11px;
+}
+.activity-drag {
+  position: absolute;
+  inset-inline-start: 0;
+  top: 42px;
+  width: 35px;
+  min-height: 36px;
+  touch-action: none;
+  cursor: grab;
+}
+.itinerary-activity[data-dragging] {
+  z-index: 4;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.itinerary-activity[data-drop],
+.day-drop[data-drop] {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.day-drop {
+  display: block;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  padding: 8px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.schedule-warning {
+  color: var(--danger);
+  font-size: 0.9rem;
+}
+.activity-alternatives {
+  list-style: disc;
+  padding-inline-start: 1.5rem;
 }
 .itinerary-activity + .itinerary-activity {
   border-top: 1px solid var(--line);

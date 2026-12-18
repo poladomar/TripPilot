@@ -1,0 +1,121 @@
+{
+  "riga": {
+    "image": "/photos/riga.jpg",
+    "artist": "Jorge Franganillo from Barcelona, Spain",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Riga%20(33844464828).jpg"
+  },
+  "tallinn": {
+    "image": "/photos/tallinn.jpg",
+    "artist": "Jorge Franganillo",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Raekoja%20plats%20at%20night.jpg"
+  },
+  "vilnius": {
+    "image": "/photos/vilnius.jpg",
+    "artist": "BigHead",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Vilnius%20old%20town%20by%20Augustas%20Didzgalvis.jpg"
+  },
+  "warsaw": {
+    "image": "/photos/warsaw.jpg",
+    "artist": "Emptywords",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Aleja%20Niepdleglosci%20Warsaw%202022%20aerial%20(cropped).jpg"
+  },
+  "prague": {
+    "image": "/photos/prague.jpg",
+    "artist": "Moyan Brenn from Italy",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Prague%20(6365119737).jpg"
+  },
+  "budapest": {
+    "image": "/photos/budapest.jpg",
+    "artist": "Visions of Domino",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:View%20from%20Gell%C3%A9rt%20Hill%20to%20the%20Danube%2C%20Hungary%20-%20Budapest%20(28493220635).jpg"
+  },
+  "vienna": {
+    "image": "/photos/vienna.jpg",
+    "artist": "Kasa Fue",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Palais%20Schwarzenberg%20Wien%20Sept%202020%201.jpg"
+  },
+  "berlin": {
+    "image": "/photos/berlin.jpg",
+    "artist": "File:Museumsinsel Berlin Juli 2021 1 (cropped).jpg : Kasa Fue derivative work: Georgfotoart",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Museumsinsel%20Berlin%20Juli%202021%201%20(cropped)%20b.jpg"
+  },
+  "london": {
+    "image": "/photos/london.jpg",
+    "artist": "Ilya Grigorik",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:London%20Skyline%20(125508655).jpeg"
+  },
+  "barcelona": {
+    "image": "/photos/barcelona.jpg",
+    "artist": "M McBey",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Evening%20light%20over%20Barcelona.jpg"
+  },
+  "madrid": {
+    "image": "/photos/madrid.jpg",
+    "artist": "Zarateman",
+    "license": "CC0",
+    "licenseUrl": "http://creativecommons.org/publicdomain/zero/1.0/deed.en",
+    "source": "https://commons.wikimedia.org/wiki/File:Madrid%20-%20Sky%20Bar%20360%C2%BA%20(Hotel%20Riu%20Plaza%20Espa%C3%B1a)%2C%20vistas%2019.jpg"
+  },
+  "milan": {
+    "image": "/photos/milan.jpg",
+    "artist": "Jiuguang Wang",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Milan%20Cathedral%20from%20Piazza%20del%20Duomo.jpg"
+  },
+  "istanbul": {
+    "image": "/photos/istanbul.jpg",
+    "artist": "Hunanuk",
+    "license": "CC0",
+    "licenseUrl": "http://creativecommons.org/publicdomain/zero/1.0/deed.en",
+    "source": "https://commons.wikimedia.org/wiki/File:Historical%20peninsula%20and%20modern%20skyline%20of%20Istanbul.jpg"
+  },
+  "baku": {
+    "image": "/photos/baku.jpg",
+    "artist": "Presidential Press and Information Office",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0",
+    "source": "https://commons.wikimedia.org/wiki/File:Baku%20city%20at%20night.jpg"
+  },
+  "amsterdam": {
+    "image": "/photos/amsterdam.jpg",
+    "artist": "Jorge Franganillo",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+    "source": "https://commons.wikimedia.org/wiki/File:Amsterdam_-_Keizersgracht.jpg"
+  },
+  "dubai": {
+    "image": "/photos/dubai.jpg",
+    "artist": "Francisco Anzola",
+    "license": "CC BY 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/3.0/",
+    "source": "https://commons.wikimedia.org/wiki/File:Dubai_Creek_(225915649).jpeg"
+  },
+  "tokyo": {
+    "image": "/photos/tokyo.jpg",
+    "artist": "Morio",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "http://creativecommons.org/licenses/by-sa/3.0/",
+    "source": "https://commons.wikimedia.org/wiki/File:Skyscrapers%20of%20Shinjuku%202009%20January.jpg"
+  }
+}

@@ -22,6 +22,9 @@ import { Budget, TripButton } from "@/components/budget";
 import { Checklist, Itinerary } from "@/components/itinerary";
 import { MapPanel } from "@/components/map-panel";
 import { WeatherPanel } from "@/components/travel-data";
+import { ShareControls } from "@/components/share-controls";
+import { manageShare } from "@/lib/sharing";
+import { TripExport } from "@/components/trip-export";
 export const metadata = { title: "Trip workspace" };
 const sections = [
   { id: "itinerary", label: "Itinerary", Icon: Route },
@@ -47,9 +50,24 @@ export default async function Page({
       expenses: { orderBy: { createdAt: "desc" } },
       checklist: { orderBy: { createdAt: "asc" } },
       places: true,
+      undo: { select: { revision: true } },
+      allocations: true,
+      share: {
+        select: {
+          itinerary: true,
+          budget: true,
+          checklist: true,
+          notes: true,
+          expiresAt: true,
+        },
+      },
     },
   });
   if (!trip) notFound();
+  const now = new Date();
+  const defaultExpiry = new Date(now.getTime() + 7 * 86400000)
+    .toISOString()
+    .slice(0, 10);
   const photo = catalogDestination(trip.destination)?.image;
   const action = mutateTrip.bind(null, id);
   const activities = trip.days.flatMap((day) => day.activities);
@@ -57,13 +75,29 @@ export default async function Page({
     (activity) => activity.completed,
   ).length;
   const packed = trip.checklist.filter((item) => item.completed).length;
-  const days = trip.days.map((day) => ({
+  const days = trip.days.map((day, index) => ({
+    id: day.id,
     date: day.date,
+    stops: day.activities.map(
+      ({ id, title, latitude, longitude, locked, fixedTime }) => ({
+        id,
+        title,
+        latitude,
+        longitude,
+        locked,
+        fixedTime,
+      }),
+    ),
     places: day.activities.flatMap((item) =>
       item.latitude !== null && item.longitude !== null
         ? [
             {
               title: item.title,
+              id: item.id,
+              sequence: item.position + 1,
+              day: index,
+              locked: item.locked,
+              fixedTime: item.fixedTime,
               category: "Itinerary",
               latitude: item.latitude,
               longitude: item.longitude,
@@ -156,9 +190,19 @@ export default async function Page({
         ))}
       </nav>
       <div className="trip-workspace-grid">
-        <Itinerary days={trip.days} currency={trip.currency} action={action} />
+        <Itinerary
+          destination={trip.destination}
+          days={trip.days}
+          currency={trip.currency}
+          action={action}
+          revision={trip.revision}
+          canUndo={trip.undo?.revision === trip.revision}
+          transport={trip.transportation}
+        />
         <div className="stack">
           <MapPanel
+            tripId={trip.id}
+            revision={trip.revision}
             latitude={trip.latitude}
             longitude={trip.longitude}
             days={days}
@@ -170,6 +214,8 @@ export default async function Page({
             longitude={trip.longitude}
             start={trip.startDate}
             end={trip.endDate}
+            action={action}
+            checklist={trip.checklist.map((item) => item.title)}
           />
         </div>
       </div>
@@ -180,6 +226,9 @@ export default async function Page({
           currency={trip.currency}
           budget={trip.budget}
           travelers={trip.travelers}
+          days={trip.days.length}
+          tripId={trip.id}
+          allocations={trip.allocations}
         />
         <Checklist items={trip.checklist} action={action} />
       </div>
@@ -187,11 +236,30 @@ export default async function Page({
         <h2>Trip settings</h2>
         <TripButton
           action={action}
+          operation={trip.archivedAt ? "restoreTrip" : "archiveTrip"}
+          label={trip.archivedAt ? "Restore trip" : "Archive trip"}
+        />
+        <TripButton
+          action={action}
           operation="deleteTrip"
           label="Delete trip"
           confirm="Permanently delete this trip and its itinerary, expenses and checklist?"
         />
       </section>
+      <ShareControls
+        tripId={trip.id}
+        action={manageShare.bind(null, trip.id)}
+        defaultExpiry={defaultExpiry}
+        settings={
+          trip.share && trip.share.expiresAt > now
+            ? {
+                ...trip.share,
+                expiry: trip.share.expiresAt.toISOString().slice(0, 10),
+              }
+            : undefined
+        }
+      />
+      <TripExport id={trip.id} />
     </div>
   );
 }

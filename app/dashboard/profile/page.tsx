@@ -1,11 +1,18 @@
 import Link from "next/link";
-import { requireUser } from "@/lib/auth";
-import { account, profile } from "@/lib/actions";
+import { currentSession, requireUser } from "@/lib/auth";
+import { account, profile, revokeSession } from "@/lib/actions";
+import { db } from "@/lib/db";
 import { currencies } from "@/lib/planning";
 import { Field, Form, Select } from "@/components/form";
 export const metadata = { title: "Profile" };
 export default async function Page() {
   const user = await requireUser();
+  const current = await currentSession();
+  const sessions = await db.session.findMany({
+    where: { userId: user.id, expiresAt: { gt: new Date() } },
+    select: { id: true, createdAt: true, expiresAt: true },
+    orderBy: { createdAt: "desc" },
+  });
   return (
     <div className="shell page stack">
       <Link href="/dashboard" className="text-link">
@@ -32,6 +39,18 @@ export default async function Page() {
                 value={user.preferences?.currency}
               />
             </Field>
+            <Field label="Time zone">
+              <input
+                name="timeZone"
+                defaultValue={user.preferences?.timeZone ?? "Europe/Riga"}
+                required
+                maxLength={80}
+                aria-describedby="zone-example"
+              />
+            </Field>
+            <p id="zone-example">
+              Enter a time zone such as Europe/Riga or America/New_York.
+            </p>
           </Form>
         </section>
         <section className="panel stack">
@@ -58,6 +77,47 @@ export default async function Page() {
           </Form>
         </section>
       </div>
+      <section className="panel stack">
+        <h2>Active sessions</h2>
+        <ul>
+          {sessions.map((session) => (
+            <li
+              className="list-row"
+              key={session.id ?? session.createdAt.toISOString()}
+            >
+              <div>
+                <strong>
+                  {session.id === current?.id
+                    ? "This device"
+                    : "Browser session"}
+                </strong>
+                <p>
+                  Started {session.createdAt.toISOString().slice(0, 10)} ·
+                  Expires {session.expiresAt.toISOString().slice(0, 10)}
+                </p>
+              </div>
+              {session.id && session.id !== current?.id && (
+                <Form
+                  action={revokeSession}
+                  label="Revoke session"
+                  compact
+                  className="inline"
+                >
+                  <input type="hidden" name="sessionId" value={session.id} />
+                </Form>
+              )}
+            </li>
+          ))}
+        </ul>
+        <Form
+          action={revokeSession}
+          label="Log out from all devices"
+          compact
+          confirm="Log out this browser and all your other sessions?"
+        >
+          <input type="hidden" name="sessionId" value="all" />
+        </Form>
+      </section>
       <section className="panel stack">
         <h2>Delete account</h2>
         <p>

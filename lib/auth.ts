@@ -3,49 +3,102 @@ import {
   randomBytes,
   scrypt as derive,
   timingSafeEqual,
+  type ScryptOptions,
 } from "node:crypto";
-import { promisify } from "node:util";
+import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { db } from "./db";
-const scrypt = promisify(derive);
-const digest = (token: string) =>
+export const digest = (token: string) =>
   createHash("sha256").update(token).digest("hex");
 const cookieName = "trippilot_session";
 const sessionAge = 60 * 60 * 24 * 14;
+const sessionToken = /^[\w-]{43}$/;
+const passwordVersion = "scrypt-v2";
+const passwordOptions = { N: 2 ** 15, r: 8, p: 3, maxmem: 64 * 1024 * 1024 };
+const legacyHash = /^[\da-f]{32}:[\da-f]{128}$/i;
+export const fallbackPasswordHash =
+  passwordVersion + ":" + "0".repeat(32) + ":" + "0".repeat(128);
+export const passwordNeedsUpgrade = (encoded: string) =>
+  legacyHash.test(encoded);
+
+function derivePassword(password: string, salt: string, options: ScryptOptions) {
+  return new Promise<Buffer>((resolve, reject) => {
+    derive(password, salt, 64, options, (error, key) => {
+      if (error) reject(error);
+      else resolve(key);
+    });
+  });
+}
+
 export async function hashPassword(password: string) {
   const salt = randomBytes(16).toString("hex");
-  const hash = (await scrypt(password, salt, 64)) as Buffer;
-  return salt + ":" + hash.toString("hex");
+  const hash = await derivePassword(password, salt, passwordOptions);
+  return passwordVersion + ":" + salt + ":" + hash.toString("hex");
 }
 export async function verifyPassword(password: string, encoded: string) {
-  const [salt, hash] = encoded.split(":");
-  if (!salt || !hash || hash.length !== 128) return false;
-  return timingSafeEqual(
-    (await scrypt(password, salt, 64)) as Buffer,
-    Buffer.from(hash, "hex"),
-  );
+  const current = encoded.startsWith(passwordVersion + ":");
+  const payload = current ? encoded.slice(passwordVersion.length + 1) : encoded;
+  if (!legacyHash.test(payload)) return false;
+  const [salt, hash] = payload.split(":");
+  const derived = await derivePassword(password, salt, current ? passwordOptions : {});
+  return timingSafeEqual(derived, Buffer.from(hash, "hex"));
 }
-export async function startSession(userId: string) {
+export async function startSession(
+  userId: string,
+  passwordHash: string,
+  upgradedHash?: string,
+) {
+  const jar = await cookies();
+  const previous = jar.get(cookieName)?.value;
   const raw = randomBytes(32).toString("base64url");
-  await db.session.create({
-    data: {
-      token: digest(raw),
-      userId,
-      expiresAt: new Date(Date.now() + sessionAge * 1000),
-    },
+  const now = new Date();
+  const created = await db.$transaction(async (tx) => {
+    // A login must not start a session if its password was changed during verification.
+    const verified = { id: userId, password: passwordHash };
+    if (upgradedHash) {
+      const updated = await tx.user.updateMany({
+        where: verified,
+        data: { password: upgradedHash },
+      });
+      if (!updated.count) return false;
+    } else {
+      const user = await tx.user.findUnique({
+        where: verified,
+        select: { id: true },
+      });
+      if (!user) return false;
+    }
+    await tx.session.deleteMany({
+      where: {
+        OR: [
+          { expiresAt: { lte: now } },
+          ...(previous && sessionToken.test(previous) ? [{ token: digest(previous) }] : []),
+        ],
+      },
+    });
+    await tx.session.create({
+      data: {
+        token: digest(raw),
+        userId,
+        expiresAt: new Date(now.getTime() + sessionAge * 1000),
+      },
+    });
+    return true;
   });
-  (await cookies()).set(cookieName, raw, {
+  if (!created) return false;
+  jar.set(cookieName, raw, {
     path: "/",
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.SITE_URL?.startsWith("https://") ?? false,
     maxAge: sessionAge,
   });
+  return true;
 }
-export async function currentUser() {
+export const currentSession = cache(async () => {
   const token = (await cookies()).get(cookieName)?.value;
-  if (!token) return null;
+  if (!token || !sessionToken.test(token)) return null;
   const session = await db.session.findUnique({
     where: { token: digest(token) },
     include: {
@@ -54,9 +107,10 @@ export async function currentUser() {
       },
     },
   });
-  return session && session.expiresAt.getTime() > Date.now()
-    ? session.user
-    : null;
+  return session && session.expiresAt.getTime() > Date.now() ? session : null;
+});
+export async function currentUser() {
+  return (await currentSession())?.user ?? null;
 }
 export async function requireUser() {
   const user = await currentUser();
@@ -66,20 +120,7 @@ export async function requireUser() {
 export async function endSession() {
   const jar = await cookies();
   const token = jar.get(cookieName)?.value;
-  if (token) await db.session.deleteMany({ where: { token: digest(token) } });
+  if (token && sessionToken.test(token))
+    await db.session.deleteMany({ where: { token: digest(token) } });
   jar.delete(cookieName);
-}
-const windows = new Map<string, { count: number; until: number }>();
-export function allow(key: string, limit: number, duration = 60000) {
-  const now = Date.now();
-  if (windows.size >= 5000)
-    for (const [id, value] of windows)
-      if (value.until <= now) windows.delete(id);
-  const entry = windows.get(key);
-  if (!entry || entry.until <= now) {
-    if (!entry && windows.size >= 10000) return false;
-    windows.set(key, { count: 1, until: now + duration });
-    return true;
-  }
-  return ++entry.count <= limit;
 }

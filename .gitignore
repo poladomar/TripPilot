@@ -8,5 +8,7 @@ node_modules/
 next-env.d.ts
 playwright-report/
 test-results/
+coverage/
+__pycache__/
 .npm-cache/
 *.log

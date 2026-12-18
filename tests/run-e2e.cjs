@@ -8,7 +8,12 @@ const site = "http://127.0.0.1:" + port;
 const database = "e2e-" + process.pid + ".db";
 const server = spawn(process.execPath, ["tests/serve-e2e.cjs"], {
   stdio: "inherit",
-  env: { ...process.env, SITE_URL: site, DATABASE_URL: "file:./" + database },
+  env: {
+    ...process.env,
+    SITE_URL: site,
+    DATABASE_URL: "file:./" + database,
+    TRIPPILOT_DISABLE_UPSTREAM: "1",
+  },
 });
 const serverDone = new Promise((resolve) => server.once("close", resolve));
 async function main() {
@@ -24,7 +29,11 @@ async function main() {
         ["node_modules/playwright/cli.js", "test", ...process.argv.slice(2)],
         {
           stdio: "inherit",
-          env: { ...process.env, TRIPPILOT_E2E_URL: site },
+          env: {
+            ...process.env,
+            TRIPPILOT_E2E_URL: site,
+            TRIPPILOT_E2E_TEST_DATABASE: database,
+          },
         },
       );
       return new Promise((resolve, reject) => {

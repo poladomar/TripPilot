@@ -149,7 +149,7 @@ export function CityAutocomplete({
   if (searching && prefix && !isCountry) {
     if (result?.unavailable) {
       message = options.length
-        ? "Showing cities from the offline index."
+        ? "Live search is unavailable. Showing saved suggestions."
         : "Live search is unavailable. Try a larger city.";
     } else if (!options.length) {
       if (liveQuery && !result) message = "Searching cities…";

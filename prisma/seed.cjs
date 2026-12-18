@@ -11,7 +11,7 @@ async function main() {
       update: destination,
     });
   }
-  console.log("Seeded the curated demonstration destination catalog.");
+  console.log("Destination catalog ready.");
 }
 main()
   .catch((error) => {

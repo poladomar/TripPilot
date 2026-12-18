@@ -4,7 +4,14 @@ export default function robots(): MetadataRoute.Robots {
     rules: {
       userAgent: "*",
       allow: "/",
-      disallow: ["/dashboard", "/trips", "/api", "/login", "/register"],
+      disallow: [
+        "/dashboard",
+        "/trips",
+        "/share",
+        "/api",
+        "/login",
+        "/register",
+      ],
     },
     sitemap: new URL(
       "/sitemap.xml",

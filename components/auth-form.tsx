@@ -6,11 +6,6 @@ export function AuthForm({ create = false }: { create?: boolean }) {
     <div className="shell page">
       <section className="panel narrow stack">
         <h1>{create ? "Create your account" : "Log in"}</h1>
-        <p>
-          {create
-            ? "Save your trips and manage them from any device."
-            : "Open your trip plans and saved destinations."}
-        </p>
         <Form
           action={create ? register : login}
           label={create ? "Create account" : "Log in"}

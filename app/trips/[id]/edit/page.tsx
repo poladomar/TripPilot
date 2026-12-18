@@ -15,6 +15,15 @@ export default async function Page({
   const user = await requireUser();
   const trip = await db.trip.findFirst({ where: { id, userId: user.id } });
   if (!trip) notFound();
+  const editDays = await db.itineraryDay.findMany({
+    where: { tripId: id },
+    orderBy: { date: "asc" },
+    select: {
+      date: true,
+      notes: true,
+      activities: { orderBy: { position: "asc" }, select: { title: true } },
+    },
+  });
   return (
     <div className="shell page planner">
       <header className="planner-heading">
@@ -23,10 +32,15 @@ export default async function Page({
         </Link>
         <h1>Edit trip</h1>
         <p>
-          Activities and notes for any dates you remove will also be deleted.
+          Review changes to your destination, travel dates and budget before
+          saving.
         </p>
       </header>
-      <Wizard action={saveTrip.bind(null, id)} trip={trip} />
+      <Wizard
+        action={saveTrip.bind(null, id)}
+        trip={trip}
+        editDays={editDays}
+      />
     </div>
   );
 }

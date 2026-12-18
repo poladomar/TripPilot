@@ -14,6 +14,7 @@ import type { Trip } from "@prisma/client";
 import catalog from "@/lib/catalog.json";
 import {
   currencies,
+  dates,
   interests,
   localCalendarDate,
   major,
@@ -23,6 +24,7 @@ import {
 } from "@/lib/planning";
 import {
   cityLocation,
+  changedDestination,
   curatedCities,
   type SearchCity,
   type TripLocation,
@@ -30,6 +32,8 @@ import {
 import { CityAutocomplete } from "./city-autocomplete";
 import { Form, Field, Select, type Action } from "./form";
 import { TripDates, type DateRange } from "./trip-dates";
+import { TripEditReview, type EditDay } from "./trip-edit-review";
+import { paces } from "@/lib/schedule";
 import { TripOverview, TripPreview } from "./trip-preview";
 
 const steps = [
@@ -48,11 +52,13 @@ export function Wizard({
   trip,
   initial,
   currency: preferredCurrency,
+  editDays = [],
 }: {
   action: Action;
   trip?: Trip;
   initial?: TripLocation;
   currency?: string;
+  editDays?: EditDay[];
 }) {
   const preset = trip ?? initial;
   const heading = useRef<HTMLHeadingElement>(null);
@@ -64,6 +70,8 @@ export function Wizard({
   const [destinationMissing, setDestinationMissing] = useState(false);
   const [manual, setManual] = useState(false);
   const [manualName, setManualName] = useState("");
+  const [manualLat, setManualLat] = useState("");
+  const [manualLon, setManualLon] = useState("");
   const [departure, setDeparture] = useState(trip?.departure ?? "");
   const [departureSelected, setDepartureSelected] = useState(
     Boolean(trip?.departure),
@@ -88,6 +96,10 @@ export function Wizard({
   const destination = manual
     ? manualName.trim()
     : (location?.destination ?? "");
+  const selectedDates = dates(range?.startDate ?? "", range?.endDate ?? "");
+  const newLocation = manual
+    ? { destination, latitude: Number(manualLat), longitude: Number(manualLon) }
+    : location;
   const draft = {
     destination,
     ...(range ?? emptyRange),
@@ -185,7 +197,11 @@ export function Wizard({
                 type="button"
                 className="text-link planner-manual-button"
                 onClick={() => {
-                  if (!manual) setManualName(location?.destination ?? search);
+                  if (!manual) {
+                    setManualName(location?.destination ?? search);
+                    setManualLat(location ? String(location.latitude) : "");
+                    setManualLon(location ? String(location.longitude) : "");
+                  }
                   setManual(!manual);
                   setDestinationMissing(false);
                 }}
@@ -220,7 +236,8 @@ export function Wizard({
                       min="-90"
                       max="90"
                       name="latitude"
-                      defaultValue={location?.latitude}
+                      value={manualLat}
+                      onChange={(event) => setManualLat(event.target.value)}
                       required
                     />
                   </Field>
@@ -231,7 +248,8 @@ export function Wizard({
                       min="-180"
                       max="180"
                       name="longitude"
-                      defaultValue={location?.longitude}
+                      value={manualLon}
+                      onChange={(event) => setManualLon(event.target.value)}
                       required
                     />
                   </Field>
@@ -342,7 +360,13 @@ export function Wizard({
                   required
                 />
               </Field>
-              <Field label="Total budget">
+              <Field
+                label={
+                  trip && trip.currency !== currency
+                    ? `Total budget in ${trip.currency}`
+                    : "Total budget"
+                }
+              >
                 <input
                   name="budget"
                   type="number"
@@ -367,6 +391,13 @@ export function Wizard({
           <fieldset className="planner-step" hidden={step !== 2}>
             <legend className="sr-only">Preferences</legend>
             <div className="planner-preferences">
+              <Field label="Daily pace">
+                <Select
+                  name="pace"
+                  options={paces}
+                  value={trip?.pace ?? "Balanced"}
+                />
+              </Field>
               <Field label="Travel style">
                 <Select
                   name="style"
@@ -432,6 +463,28 @@ export function Wizard({
               </div>
             </fieldset>
             {!trip && step === 2 && <TripPreview draft={draft} />}
+            {trip && step === 2 && (
+              <>
+                <input
+                  type="hidden"
+                  name="editRevision"
+                  value={trip.revision}
+                />
+                <TripEditReview
+                  id={trip.id}
+                  originalCurrency={trip.currency}
+                  currency={currency}
+                  budget={budget}
+                  destinationChanged={
+                    !!newLocation && changedDestination(trip, newLocation)
+                  }
+                  removed={editDays.filter(
+                    (day) => !selectedDates.includes(day.date),
+                  )}
+                  dates={selectedDates}
+                />
+              </>
+            )}
           </fieldset>
         </Form>
       </div>

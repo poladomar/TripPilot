@@ -4,7 +4,8 @@ import catalog from "@/lib/catalog.json";
 import { DestinationCard } from "@/components/destination-card";
 import { PublicCitySearch } from "@/components/city-autocomplete";
 import { searchPlaces } from "@/lib/services";
-import { styles } from "@/lib/planning";
+import { interests, styles } from "@/lib/planning";
+import { destinationDetails } from "@/lib/catalog-details";
 import {
   cityArea,
   cityLocation,
@@ -18,7 +19,7 @@ import {
 export const metadata = {
   title: "Explore destinations",
   description:
-    "Browse curated cities by region or travel style and search for your next destination.",
+    "Search for a city or filter destinations by country, region and travel style.",
   alternates: { canonical: "/destinations" },
   openGraph: {
     title: "Explore destinations",
@@ -81,7 +82,16 @@ async function CityResults({
 export default async function Page({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; region?: string; style?: string }>;
+  searchParams: Promise<{
+    q?: string;
+    region?: string;
+    style?: string;
+    country?: string;
+    interest?: string;
+    type?: string;
+    budget?: string;
+    season?: string;
+  }>;
 }) {
   const params = await searchParams;
   const query =
@@ -91,6 +101,12 @@ export default async function Page({
   const countryPrefix = normalizeCityName(country);
   const region = typeof params.region === "string" ? params.region : "";
   const style = typeof params.style === "string" ? params.style : "";
+  const countryFilter =
+    typeof params.country === "string" ? params.country : "";
+  const interest = typeof params.interest === "string" ? params.interest : "";
+  const type = typeof params.type === "string" ? params.type : "";
+  const budget = typeof params.budget === "string" ? params.budget : "";
+  const season = typeof params.season === "string" ? params.season : "";
   const cities = catalog.filter((city) => {
     const cityCountry = normalizeCityName(city.country);
     const matchesQuery =
@@ -100,19 +116,30 @@ export default async function Page({
     return (
       matchesQuery &&
       (!region || city.region === region) &&
-      (!style || city.styles.split(",").includes(style))
+      (!style || city.styles.split(",").includes(style)) &&
+      (!countryFilter || city.country === countryFilter) &&
+      (!interest ||
+        destinationDetails[city.id]?.interests.includes(interest)) &&
+      (!type || destinationDetails[city.id]?.type === type) &&
+      (!budget || city.styles.split(",").includes(budget)) &&
+      (!season || destinationDetails[city.id]?.season === season)
     );
   });
-  const showCityResults = prefix && !region && !style;
+  const showCityResults =
+    prefix &&
+    !region &&
+    !style &&
+    !countryFilter &&
+    !interest &&
+    !type &&
+    !budget &&
+    !season;
   const shown = curatedCities
     .filter((city) => cities.some((item) => item.id === city.catalogId))
     .map((city) => city.id);
   return (
     <div className="shell page stack">
       <h1>Explore destinations</h1>
-      <p>
-        Browse the curated catalog or search for a city anywhere in the world.
-      </p>
       <form className="panel form" action="/destinations">
         <div className="grid destination-filters">
           <PublicCitySearch key={query} initialValue={query} />
@@ -128,19 +155,70 @@ export default async function Page({
             </select>
           </label>
           <label className="field">
-            Travel style
-            <select name="style" defaultValue={style}>
-              <option value="">All styles</option>
-              {styles.map((style) => (
-                <option key={style}>{style}</option>
-              ))}
+            Country
+            <select name="country" defaultValue={countryFilter}>
+              <option value="">All countries</option>
+              {[...new Set(catalog.map((city) => city.country))]
+                .sort()
+                .map((country) => (
+                  <option key={country}>{country}</option>
+                ))}
             </select>
           </label>
         </div>
+        <details open={Boolean(interest || type || budget || season || style) || undefined}>
+          <summary>More filters</summary>
+          <div className="grid destination-filters">
+            <label className="field">
+              Interest
+              <select name="interest" defaultValue={interest}>
+                <option value="">All interests</option>
+                {interests.map((item) => (
+                  <option key={item}>{item}</option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              Destination type
+              <select name="type" defaultValue={type}>
+                <option value="">All types</option>
+                <option>City break</option>
+                <option>Coastal city</option>
+              </select>
+            </label>
+            <label className="field">
+              Budget ideas
+              <select name="budget" defaultValue={budget}>
+                <option value="">Any budget</option>
+                <option>Budget</option>
+                <option>Luxury</option>
+              </select>
+            </label>
+            <label className="field">
+              Season
+              <select name="season" defaultValue={season}>
+                <option value="">Any season</option>
+                <option>Spring</option>
+              </select>
+            </label>
+            <label className="field">
+              Travel style
+              <select name="style" defaultValue={style}>
+                <option value="">All styles</option>
+                {styles.map((style) => (
+                  <option key={style}>{style}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </details>
         <div className="row">
           <button className="button primary">Search destinations</button>
           <Link className="text-link" href="/destinations">
-            Clear filters
+            Clear search and filters
+          </Link>
+          <Link className="text-link" href="/destinations/compare">
+            Compare destinations
           </Link>
         </div>
       </form>
@@ -151,7 +229,7 @@ export default async function Page({
           ))}
         </div>
       ) : !showCityResults ? (
-        <p>No curated destinations match these filters.</p>
+        <p>No destinations match these filters.</p>
       ) : null}
       {showCityResults && (
         <Suspense fallback={<p role="status">Loading city results…</p>}>

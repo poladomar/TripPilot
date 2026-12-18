@@ -30,7 +30,6 @@ export default async function Page({
           <ArrowLeft size={17} aria-hidden="true" /> My trips
         </Link>
         <h1>Plan a trip</h1>
-        <p>Build an itinerary around your dates, budget and interests.</p>
       </header>
       <Wizard
         action={saveTrip.bind(null, null)}
